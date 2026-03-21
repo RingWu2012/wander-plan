@@ -1,0 +1,92 @@
+name: flutter_plan
+description: A Flutter MapLibre mapping application with advanced features
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.0.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  
+  # MapLibre
+  maplibre_gl: ^0.25.0
+  
+  # 状态管理 - Riverpod 2.x
+  flutter_riverpod: ^2.5.1
+  riverpod_annotation: ^2.3.5
+  
+  # 位置服务
+  geolocator: ^11.0.0
+  permission_handler: ^11.3.0
+  
+  # 网络和数据
+  http: ^1.2.0
+  dio: ^5.4.0
+  
+  # 本地存储
+  path_provider: ^2.1.2
+  shared_preferences: ^2.2.2
+
+  # Isar 本地数据库
+  isar: ^3.1.0+1
+  isar_flutter_libs: ^3.1.0+1
+
+  # PocketBase 后端（auth + 计划同步 + 分享）
+  pocketbase: ^0.21.0
+  sign_in_with_apple: ^6.1.4
+
+  # 二维码生成（分享海报）
+  qr_flutter: ^4.1.0
+
+  # 本地通知（每日出行提醒）
+  flutter_local_notifications: ^17.0.0
+  timezone: ^0.9.4
+
+  # 系统分享
+  share_plus: ^10.1.4
+
+  # Deep link（分享链接解析）
+  app_links: ^6.0.0
+
+  # JSON序列化
+  freezed_annotation: ^2.4.1
+  json_annotation: ^4.8.1
+  
+  # UI组件
+  cupertino_icons: ^1.0.6
+  flutter_svg: ^2.0.10
+  cached_network_image: ^3.3.1
+  
+  # 散列（计划草稿缓存 key）
+  crypto: ^3.0.3
+
+  # 工具类
+  equatable: ^2.0.5
+  intl: ^0.19.0
+
+  # PMTiles 文件缓存
+  flutter_cache_manager: ^3.3.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^3.0.1
+  
+  # 代码生成
+  build_runner: ^2.4.8
+  riverpod_generator: ^2.3.11
+  freezed: ^2.4.7
+  json_serializable: ^6.7.1
+  isar_generator: ^3.1.0+1
+
+flutter:
+  uses-material-design: true
+  
+  # 如果需要本地图标/图片
+  assets:
+    - assets/images/
+    - assets/icons/
+    - assets/styles/
+    - assets/source/

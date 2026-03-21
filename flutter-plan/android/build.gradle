@@ -1,0 +1,47 @@
+buildscript {
+    ext.kotlin_version = '2.1.0'
+    repositories {
+        google()
+        mavenCentral()
+    }
+
+    dependencies {
+        // Aligned with the version in settings.gradle
+        classpath 'com.android.tools.build:gradle:8.1.0'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.buildDir = '../build'
+subprojects {
+    project.buildDir = "${rootProject.buildDir}/${project.name}"
+}
+subprojects {
+    project.evaluationDependsOn(':app')
+}
+
+// Workaround for "Namespace not specified" error in older plugins like isar_flutter_libs
+// Uses plugins.withId to avoid "afterEvaluate on already-evaluated project" errors.
+subprojects {
+    plugins.withId("com.android.library") {
+        if (android.namespace == null) {
+            android.namespace = "dev.isar.isar_flutter_libs"
+        }
+    }
+    plugins.withId("com.android.application") {
+        if (android.namespace == null) {
+            android.namespace = "dev.isar.isar_flutter_libs"
+        }
+    }
+}
+
+tasks.register("clean", Delete) {
+    delete rootProject.buildDir
+}

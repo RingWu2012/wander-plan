@@ -1,0 +1,584 @@
+import 'dart:async';
+import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:isar/isar.dart';
+import '../../../../core/database/isar_service.dart';
+import '../../../../core/database/models/user_plan.dart';
+import '../../../../core/database/models/isar_travel_plan.dart';
+import '../../../../core/database/models/geo_info.dart';
+import '../../../../core/services/pocketbase_service.dart';
+import '../../../../core/services/geo_search_service.dart';
+import '../../../../core/services/route_planning_service.dart';
+import '../../../plan/domain/models/travel_plan.dart';
+import '../../../plan/domain/models/saved_plan_entry.dart';
+
+// ─────────────────────────────────────────────────────────────
+// 结果数据类
+// ─────────────────────────────────────────────────────────────
+
+class ResolvedPlace {
+  const ResolvedPlace({
+    required this.name,
+    required this.latitude,
+    required this.longitude,
+  });
+  final String name;
+  final double latitude;
+  final double longitude;
+}
+
+class RouteQueryResult {
+  const RouteQueryResult({
+    required this.plans,
+    this.errorMessage,
+    this.vroomResponse,
+  });
+  final List<TravelPlan> plans;
+  final String? errorMessage;
+  final VroomResponse? vroomResponse;
+  bool get isEmpty => plans.isEmpty;
+  bool get hasError => errorMessage != null;
+}
+
+class RoutePlanResult {
+  const RoutePlanResult({
+    this.vroomResponse,
+    this.errorMessage,
+  });
+
+  final VroomResponse? vroomResponse;
+  final String? errorMessage;
+  bool get isSuccess => vroomResponse != null;
+}
+
+// ─────────────────────────────────────────────────────────────
+// Plan Repository (native — Isar + PocketBase + GeoSearch + VROOM)
+// ─────────────────────────────────────────────────────────────
+
+class PlanRepository {
+  PlanRepository({
+    required this.isar,
+    required this.pbService,
+    required this.geoSearchService,
+    required this.routePlanningService,
+  });
+
+  final Isar isar;
+  final PocketBaseService pbService;
+  final GeoSearchService geoSearchService;
+  final RoutePlanningService routePlanningService;
+
+  // ── 地名关键词搜索（供"添加地点"页面使用）────────────────────
+
+  Future<List<GeoCandidate>> searchPlaces(
+    String keyword, {
+    int limit = 12,
+  }) {
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty) return Future.value([]);
+    debugPrint('[PlanRepo] searchPlaces "$trimmed" → GeoSearch API');
+    return geoSearchService.search(trimmed, limit: limit);
+  }
+
+  // ── 路线规划：把完整地点参数发给后台 /api/plan/generate ──────
+
+  Future<RoutePlanResult> planRoute(
+    List<GeoCandidate> places, {
+    int days = 1,
+  }) async {
+    if (places.isEmpty) {
+      return const RoutePlanResult(errorMessage: '请先添加地点');
+    }
+    final payload = places
+        .map(
+          (p) => <String, dynamic>{
+            ...p.toJson(),
+            'lat': p.latitude,
+            'lon': p.longitude,
+          },
+        )
+        .toList(growable: false);
+    debugPrint('[PlanRepo] planRoute → generate with places=${payload.length}');
+    final result = await routePlanningService.planFromPlacesResult(
+      places: payload,
+      days: days,
+    );
+    return RoutePlanResult(
+      vroomResponse: result.vroomResponse,
+      errorMessage: result.errorMessage,
+    );
+  }
+
+  // ── 综合搜索：直接把文本发给后台，后台负责全部处理 ──────────
+
+  Future<RouteQueryResult> query(String text) async {
+    debugPrint('[PlanRepo] query "$text" → planFromText {"text": "$text"}');
+
+    final planningResult = await routePlanningService.planFromTextResult(text);
+    final vroom = planningResult.vroomResponse;
+    if (vroom == null) {
+      return RouteQueryResult(
+        plans: const [],
+        errorMessage: planningResult.errorMessage ?? '服务繁忙，请稍后再试',
+      );
+    }
+
+    final locations = await _buildLocationsFromVroom(vroom);
+
+    if (locations.isEmpty) {
+      return const RouteQueryResult(
+        plans: [],
+        errorMessage: '后台返回路线为空，请换个描述重试',
+      );
+    }
+
+    final dailyItineraries = _buildDailyItinerariesByName(
+      vroom: vroom,
+      locations: locations,
+    );
+
+    final plan = TravelPlan(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      title: locations.map((l) => l.name).join(' → '),
+      userId: 'local',
+      locations: locations,
+      routes: [],
+      dailyItineraries: dailyItineraries,
+    );
+
+    return RouteQueryResult(plans: [plan], vroomResponse: vroom);
+  }
+
+  // ── 保存用户计划 ──────────────────────────────────────────
+
+  Future<bool> saveUserPlan({
+    required TravelPlan plan,
+    required String queryKeyword,
+    VroomResponse? vroomResponse,
+    Map<String, dynamic>? editorMeta,
+    bool syncToPocketBase = true,
+  }) async {
+    final now = DateTime.now();
+    final locationsJson = jsonEncode(
+      plan.locations
+          .map(
+            (l) => {
+              'id': l.id,
+              'name': l.name,
+              'lat': l.latitude,
+              'lon': l.longitude,
+              'isDeleted': l.isDeleted,
+              'order': l.order,
+            },
+          )
+          .toList(),
+    );
+    final routesJson = jsonEncode({
+      if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
+      if (editorMeta != null) 'editorMeta': editorMeta,
+    });
+    final dailyItinerariesJson = jsonEncode(
+      plan.dailyItineraries.map((d) => d.toJson()).toList(),
+    );
+
+    late int savedPlanId;
+    await isar.writeTxn(() async {
+      // 写入 UserPlan
+      savedPlanId = await isar.userPlans.put(
+        UserPlan()
+          ..title = plan.title
+          ..userId = plan.userId
+          ..queryKeyword = queryKeyword
+          ..locationsJson = locationsJson
+          ..routesJson = routesJson
+          ..dailyItinerariesJson = dailyItinerariesJson
+          ..travelMode = plan.travelMode
+          ..createdAt = now
+          ..updatedAt = now,
+      );
+
+      // 写入 IsarTravelPlan 缓存
+      await isar.isarTravelPlans.put(
+        IsarTravelPlan()
+          ..remoteId = plan.id
+          ..title = plan.title
+          ..keyword = queryKeyword
+          ..placeNames = plan.locations.map((l) => l.name).toList()
+          ..planJson = jsonEncode(_travelPlanToJson(plan))
+          ..cachedAt = DateTime.now(),
+      );
+
+      // 写入 GeoInfo
+      for (final loc in plan.locations) {
+        await isar.geoInfos.put(
+          GeoInfo()
+            ..placeName = loc.name
+            ..normalizedName = loc.name.toLowerCase()
+            ..latitude = loc.latitude
+            ..longitude = loc.longitude
+            ..level = 'attraction',
+        );
+      }
+    });
+    if (syncToPocketBase) {
+      unawaited(syncPlan(savedPlanId));
+    }
+    return true;
+  }
+
+  // ── 读取所有用户计划 ──────────────────────────────────────
+
+  Future<List<SavedPlanEntry>> getAllPlans() async {
+    final userPlans =
+        await isar.userPlans.where().sortByUpdatedAtDesc().findAll();
+    return userPlans.map((u) {
+      List<String> names = [];
+      try {
+        final locs = jsonDecode(u.locationsJson) as List<dynamic>;
+        names = locs.map((e) => (e as Map)['name'] as String? ?? '').toList();
+      } catch (_) {}
+      return SavedPlanEntry(
+        id: u.id,
+        title: u.title,
+        queryKeyword: u.queryKeyword,
+        locationNames: names,
+        locationCount: names.length,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+        locationsJson: u.locationsJson,
+        routesJson: u.routesJson,
+        dailyItinerariesJson: u.dailyItinerariesJson,
+        pbRecordId: u.pbRecordId,
+        visibility: u.visibility,
+        shareToken: u.shareToken,
+        sharedWithJson: u.sharedWithJson,
+      );
+    }).toList();
+  }
+
+  // ── 删除用户计划 ──────────────────────────────────────────
+
+  Future<void> deleteUserPlan(int id) async {
+    await isar.writeTxn(() => isar.userPlans.delete(id));
+  }
+
+  // ── UserPlan → TravelPlan（公开） ────────────────────────
+
+  TravelPlan toTravelPlan(UserPlan u) => _userPlanToTravelPlan(u);
+
+  // ── 同步计划到 PocketBase（按可见性策略）──────────────────
+
+  /// 同步单条 UserPlan 到 PocketBase，回写 pbRecordId + isSynced
+  Future<void> syncPlan(int isarId) async {
+    final plan = await isar.userPlans.get(isarId);
+    if (plan == null) return;
+    final data = {
+      'pb_record_id': plan.pbRecordId,
+      'title': plan.title,
+      'travel_mode': plan.travelMode,
+      'locations_json': plan.locationsJson,
+      'routes_json': plan.routesJson,
+      'daily_itineraries_json': plan.dailyItinerariesJson,
+      'tags': plan.tags ?? '',
+      'visibility': plan.visibility,
+      'shared_with_json': plan.sharedWithJson,
+      'share_token': plan.shareToken,
+      'start_date': plan.startDate?.toIso8601String(),
+      'end_date': plan.endDate?.toIso8601String(),
+    };
+    final recordId = await pbService.syncPlan(data);
+    if (recordId != null) {
+      await isar.writeTxn(() async {
+        final fresh = await isar.userPlans.get(isarId);
+        if (fresh != null) {
+          fresh.pbRecordId = recordId;
+          fresh.isSynced = true;
+          await isar.userPlans.put(fresh);
+        }
+      });
+    }
+  }
+
+  /// 更新可见性（本地 + 立即推送 PocketBase）
+  ///
+  /// 改为 private 时：shareToken 清空（邀请链接失效），
+  ///                  sharedWith 保留（已邀请的人仍可访问）
+  Future<void> updateVisibility(int isarId, String visibility) async {
+    final plan = await isar.userPlans.get(isarId);
+    if (plan == null) return;
+
+    String? newToken = plan.shareToken;
+    if (visibility == 'private') {
+      newToken = null; // 让邀请链接失效
+    } else if (visibility == 'shared' &&
+        (plan.shareToken == null || plan.shareToken!.isEmpty)) {
+      newToken = PocketBaseService.generateToken(); // 首次设为 shared 时生成
+    }
+
+    // 本地先更新
+    await isar.writeTxn(() async {
+      plan.visibility = visibility;
+      plan.shareToken = newToken;
+      plan.isSynced = false;
+      await isar.userPlans.put(plan);
+    });
+
+    // 立即同步到 PocketBase
+    await syncPlan(isarId);
+  }
+
+  // ── 分享计划 ─────────────────────────────────────────────────
+
+  Future<String?> sharePlan(TravelPlan plan) async {
+    // 仅返回公开链接（public 模式），调用方处理邀请逻辑
+    final userPlan = await isar.userPlans
+        .filter()
+        .idEqualTo(int.tryParse(plan.id) ?? 0)
+        .findFirst();
+    final recordId = userPlan?.pbRecordId;
+    if (recordId == null) return null;
+    return pbService.buildPublicLink(recordId);
+  }
+
+  // ── 私有辅助 ──────────────────────────────────────────────
+
+  Future<List<TravelLocation>> _buildLocationsFromVroom(
+    VroomResponse vroom,
+  ) async {
+    final jobSteps = vroom.routes
+        .expand((r) => r.steps)
+        .where((s) => s.type == VroomStepType.job)
+        .toList();
+
+    final orderedNames = _collectOrderedNames(vroom, jobSteps);
+    if (orderedNames.isEmpty) {
+      return const [];
+    }
+
+    final coordinateByName = <String, List<double>>{};
+    for (final step in jobSteps) {
+      final name = (step.description ?? '').trim();
+      if (name.isEmpty) continue;
+      coordinateByName.putIfAbsent(
+        name,
+        () => [step.location[0], step.location[1]],
+      );
+    }
+
+    if (coordinateByName.length < orderedNames.length) {
+      for (final route in vroom.routes) {
+        for (final leg in route.legs) {
+          final from = leg.from.trim();
+          final to = leg.to.trim();
+          if (from.isEmpty && to.isEmpty) continue;
+
+          final points = decodeVroomPolylineGeometry(leg.geometry);
+          if (points.length < 2) continue;
+
+          final start = points.first;
+          final end = points.last;
+
+          if (from.isNotEmpty && !coordinateByName.containsKey(from)) {
+            coordinateByName[from] = [start[0], start[1]];
+          }
+          if (to.isNotEmpty && !coordinateByName.containsKey(to)) {
+            coordinateByName[to] = [end[0], end[1]];
+          }
+        }
+      }
+    }
+
+    final unresolved = orderedNames
+        .where((name) => !coordinateByName.containsKey(name))
+        .toSet()
+        .toList();
+    if (unresolved.isNotEmpty) {
+      // 串行补坐标，避免一次输入触发过多并发 /api/place/decode 请求。
+      for (final name in unresolved) {
+        final candidates = await geoSearchService.search(name, limit: 1);
+        if (candidates.isEmpty) continue;
+        final best = candidates.first;
+        coordinateByName[name] = [best.longitude, best.latitude];
+      }
+    }
+
+    final locations = <TravelLocation>[];
+    for (final name in orderedNames) {
+      final point = coordinateByName[name];
+      if (point == null) continue;
+      locations.add(
+        TravelLocation(
+          id: 'loc_${locations.length + 1}',
+          name: name,
+          latitude: point[1],
+          longitude: point[0],
+        ),
+      );
+    }
+    return locations;
+  }
+
+  List<String> _collectOrderedNames(
+    VroomResponse vroom,
+    List<VroomStep> jobSteps,
+  ) {
+    final byApi =
+        vroom.order.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (byApi.isNotEmpty) return byApi;
+
+    final byDaily = <String>[];
+    for (final day in vroom.dailyItineraries) {
+      for (final name in day.places) {
+        final n = name.trim();
+        if (n.isNotEmpty) byDaily.add(n);
+      }
+    }
+    if (byDaily.isNotEmpty) return byDaily;
+
+    return jobSteps.asMap().entries.map((e) {
+      final fallback = '地点 ${e.key + 1}';
+      final name = (e.value.description ?? fallback).trim();
+      return name.isEmpty ? fallback : name;
+    }).toList();
+  }
+
+  List<DailyItinerary> _buildDailyItinerariesByName({
+    required VroomResponse vroom,
+    required List<TravelLocation> locations,
+  }) {
+    if (vroom.dailyItineraries.isEmpty) {
+      return _buildDailyItinerariesFromSteps(vroom);
+    }
+
+    final nameBuckets = <String, List<String>>{};
+    for (final loc in locations) {
+      (nameBuckets[loc.name] ??= []).add(loc.id);
+    }
+    final consumed = <String, int>{};
+
+    final itineraries = <DailyItinerary>[];
+    for (final day in vroom.dailyItineraries) {
+      final ids = <String>[];
+      for (final placeName in day.places) {
+        final bucket = nameBuckets[placeName];
+        if (bucket == null || bucket.isEmpty) continue;
+        final index = consumed[placeName] ?? 0;
+        if (index < bucket.length) {
+          ids.add(bucket[index]);
+          consumed[placeName] = index + 1;
+        } else {
+          ids.add(bucket.last);
+        }
+      }
+      itineraries.add(
+        DailyItinerary(
+          day: day.day,
+          locationIds: ids,
+          routeIds: const [],
+          totalDuration: (day.totalDurationHours * 60).round(),
+        ),
+      );
+    }
+    return itineraries;
+  }
+
+  List<DailyItinerary> _buildDailyItinerariesFromSteps(VroomResponse vroom) {
+    return vroom.routes.map((route) {
+      final jobSteps = route.steps
+          .where((s) => s.type == VroomStepType.job && s.jobId != null)
+          .toList();
+      return DailyItinerary(
+        day: route.vehicleId,
+        locationIds: jobSteps.map((s) => 'loc_${s.jobId}').toList(),
+        routeIds: const [],
+        totalDuration: route.duration ~/ 60,
+      );
+    }).toList();
+  }
+
+  TravelPlan _userPlanToTravelPlan(UserPlan u) {
+    try {
+      final locs = (jsonDecode(u.locationsJson) as List<dynamic>)
+          .asMap()
+          .entries
+          .map((e) {
+        final m = Map<String, dynamic>.from(e.value as Map);
+        return TravelLocation(
+          id: '${m['id'] ?? 'loc_${e.key + 1}'}',
+          name: '${m['name'] ?? ''}',
+          latitude: (m['lat'] as num?)?.toDouble() ??
+              (m['latitude'] as num?)?.toDouble() ??
+              0,
+          longitude: (m['lon'] as num?)?.toDouble() ??
+              (m['longitude'] as num?)?.toDouble() ??
+              0,
+          isDeleted: m['isDeleted'] == true,
+          order: (m['order'] as num?)?.toInt(),
+        );
+      }).toList();
+      final dailyRaw = jsonDecode(u.dailyItinerariesJson);
+      final daily = dailyRaw is List
+          ? dailyRaw
+              .whereType<Map>()
+              .map((e) => DailyItinerary.fromJson(Map<String, dynamic>.from(e)))
+              .toList(growable: false)
+          : const <DailyItinerary>[];
+      return TravelPlan(
+        id: u.id.toString(),
+        title: u.title,
+        userId: u.userId,
+        locations: locs,
+        routes: [],
+        dailyItineraries: daily,
+        travelMode: u.travelMode,
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+      );
+    } catch (_) {
+      return TravelPlan(
+        id: u.id.toString(),
+        title: u.title,
+        userId: 'local',
+        locations: [],
+        routes: [],
+        dailyItineraries: [],
+      );
+    }
+  }
+
+  static Map<String, dynamic> _travelPlanToJson(TravelPlan plan) {
+    return {
+      'id': plan.id,
+      'title': plan.title,
+      'userId': plan.userId,
+      'travelMode': plan.travelMode,
+      'locations': plan.locations
+          .map(
+            (l) => {
+              'id': l.id,
+              'name': l.name,
+              'latitude': l.latitude,
+              'longitude': l.longitude,
+              'isDeleted': l.isDeleted,
+              'order': l.order,
+            },
+          )
+          .toList(),
+      'dailyItineraries': plan.dailyItineraries.map((d) => d.toJson()).toList(),
+    };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────
+// Provider
+// ─────────────────────────────────────────────────────────────
+
+final planRepositoryProvider = Provider<PlanRepository>((ref) {
+  return PlanRepository(
+    isar: ref.watch(isarServiceProvider).db,
+    pbService: PocketBaseService.instance,
+    geoSearchService: GeoSearchService.instance,
+    routePlanningService: RoutePlanningService.instance,
+  );
+});
