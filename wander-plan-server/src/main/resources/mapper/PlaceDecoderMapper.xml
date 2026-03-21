@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.wym.wander.plan.mapper.PlaceDecoderMapper">
+
+    <resultMap id="BaseResultMap" type="cn.wym.wander.plan.entity.PlaceDecoder">
+        <id column="osm_id" property="osmId" jdbcType="BIGINT"/>
+        <result column="lon" property="lon" jdbcType="DOUBLE"/>
+        <result column="lat" property="lat" jdbcType="DOUBLE"/>
+        <result column="name" property="name" jdbcType="VARCHAR"/>
+        <result column="name_en" property="nameEn" jdbcType="VARCHAR"/>
+        <result column="name_zh" property="nameZh" jdbcType="VARCHAR"/>
+        <result column="place" property="place" jdbcType="VARCHAR"/>
+        <result column="amenity" property="amenity" jdbcType="VARCHAR"/>
+        <result column="tourism" property="tourism" jdbcType="VARCHAR"/>
+        <result column="shop" property="shop" jdbcType="VARCHAR"/>
+        <result column="highway" property="highway" jdbcType="VARCHAR"/>
+        <result column="admin_level" property="adminLevel" jdbcType="INTEGER"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        osm_id, lon, lat, name, name_en, name_zh, place, amenity, tourism, shop, highway, admin_level
+    </sql>
+
+    <select id="findByName" parameterType="java.lang.String" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_place_decoder
+        WHERE name = #{name}
+           OR name_en = #{name}
+           OR name_zh = #{name}
+        ORDER BY 
+            CASE 
+                WHEN name_zh = #{name} THEN 1
+                WHEN name = #{name} THEN 2
+                WHEN name_en = #{name} THEN 3
+                ELSE 4
+            END,
+            admin_level NULLS LAST
+        LIMIT 10
+    </select>
+
+    <select id="findByNameZh" parameterType="java.lang.String" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_place_decoder
+        WHERE name_zh = #{nameZh}
+        ORDER BY admin_level NULLS LAST
+        LIMIT 1
+    </select>
+
+    <select id="findByNameEn" parameterType="java.lang.String" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_place_decoder
+        WHERE name_en = #{nameEn}
+        ORDER BY admin_level NULLS LAST
+        LIMIT 1
+    </select>
+
+    <select id="searchByName" parameterType="java.lang.String" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_place_decoder
+        WHERE name ILIKE '%' || #{keyword} || '%'
+           OR name_en ILIKE '%' || #{keyword} || '%'
+           OR name_zh ILIKE '%' || #{keyword} || '%'
+        ORDER BY 
+            CASE 
+                WHEN name_zh = #{keyword} THEN 1
+                WHEN name = #{keyword} THEN 2
+                WHEN name_en = #{keyword} THEN 3
+                WHEN name_zh ILIKE #{keyword} || '%' THEN 4
+                WHEN name ILIKE #{keyword} || '%' THEN 5
+                WHEN name_en ILIKE #{keyword} || '%' THEN 6
+                ELSE 7
+            END,
+            admin_level NULLS LAST
+        LIMIT 20
+    </select>
+
+</mapper>

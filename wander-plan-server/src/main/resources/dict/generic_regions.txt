@@ -1,0 +1,25 @@
+# Generic region aliases (not concrete travel destinations)
+川西
+川西地区
+南疆
+南疆地区
+北疆
+北疆地区
+东北
+东北地区
+华北
+华北地区
+华东
+华东地区
+华南
+华南地区
+华中
+华中地区
+西北
+西北地区
+西南
+西南地区
+江南
+江南地区
+中原
+中原地区
