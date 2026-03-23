@@ -5,6 +5,7 @@ import '../../../feedback/presentation/pages/feedback_page.dart';
 import '../providers/user_plans_provider.dart';
 import '../../../home/data/repositories/plan_repository.dart';
 import '../../../home/presentation/providers/plan_query_provider.dart';
+import '../../../plan_editor/data/plan_workspace_service.dart';
 import '../../../../core/services/route_planning_service.dart';
 import '../../../../core/widgets/main_scaffold.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
@@ -111,6 +112,9 @@ class ProfilePage extends ConsumerWidget {
             // ── 用户信息头部 ──────────────────────────────────────
             SliverToBoxAdapter(
               child: _UserHeader(plansAsync: plansAsync),
+            ),
+            const SliverToBoxAdapter(
+              child: _RecentDraftsBlock(),
             ),
             // ── 计划列表 ─────────────────────────────────────────
             plansAsync.when(
@@ -418,6 +422,155 @@ class _PlanCard extends ConsumerWidget {
         ),
       ),
     );
+  }
+}
+
+class _RecentDraftsBlock extends ConsumerWidget {
+  const _RecentDraftsBlock();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final draftsAsync = ref.watch(recentPlanDraftsProvider);
+    return draftsAsync.when(
+      loading: () => const SizedBox.shrink(),
+      error: (_, __) => const SizedBox.shrink(),
+      data: (drafts) {
+        if (drafts.isEmpty) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '最近编辑',
+                style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 118,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: drafts.length > 6 ? 6 : drafts.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 10),
+                  itemBuilder: (context, index) {
+                    return SizedBox(
+                      width: 248,
+                      child: _DraftCard(entry: drafts[index]),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DraftCard extends ConsumerWidget {
+  const _DraftCard({required this.entry});
+
+  final PlanWorkspaceEntry entry;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final subtitle = entry.locationNames.take(3).join(' · ');
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () {
+          ref.read(planQueryProvider.notifier).loadWorkspace(entry.draftId);
+          ref.read(bottomNavIndexProvider.notifier).state = 0;
+        },
+        child: Ink(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                theme.colorScheme.primaryContainer,
+                theme.colorScheme.secondaryContainer,
+              ],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: theme.colorScheme.primary.withValues(alpha: 0.4),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.history_rounded,
+                    size: 16,
+                    color: theme.colorScheme.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _draftSourceLabel(entry.sourceType),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(
+                entry.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                subtitle.isEmpty ? '暂无地点' : subtitle,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '${entry.locationCount} 个地点',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _draftSourceLabel(String type) {
+    switch (type) {
+      case 'classic':
+        return '经典计划';
+      case 'saved':
+        return '已保存计划';
+      case 'shared':
+        return '共享计划';
+      default:
+        return '最近编辑';
+    }
   }
 }
 

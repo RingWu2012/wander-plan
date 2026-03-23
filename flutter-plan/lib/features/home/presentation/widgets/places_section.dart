@@ -1,176 +1,335 @@
-import 'package:flutter/foundation.dart';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/services/geo_search_service.dart';
 import '../../../../core/services/pocketbase_service.dart';
-import '../../../../features/plan/domain/models/travel_plan.dart';
-import '../../../../features/plan_editor/domain/models/plan_editor_models.dart';
 import '../../../settings/presentation/pages/settings_page.dart';
 import '../pages/add_place_page.dart';
 import '../providers/plan_query_provider.dart';
 
 class PlacesSection extends ConsumerWidget {
-  const PlacesSection({super.key, required this.locations});
-
-  final List<TravelLocation> locations;
+  const PlacesSection({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(planQueryProvider);
-    final snapshot = state.serverSnapshot;
+    final candidates = state.selectedCandidates;
+    if (candidates.isEmpty) return const SizedBox.shrink();
+
+    final placeItems = <_PlaceItem>[];
     final draft = state.editableDraft;
+    final order = draft?.placeOrder ?? const <String>[];
+    final cuts = state.dayCuts.toSet();
 
-    if (snapshot == null || draft == null) {
-      return const SizedBox.shrink();
-    }
-
-    final items = _buildPlaceItems(
-      snapshot: snapshot,
-      draft: draft,
-      candidates: state.selectedCandidates,
-    );
-
-    return _PlacesSectionContent(
-      items: items,
-      dayCount: state.dayCount,
-      dayCuts: state.dayCuts,
-      selectedPlaceId: state.selectedPlaceId,
-      activeDayIndex: state.activeDayIndex,
-      isPlanning: state.phase == PlanQueryPhase.searching,
-      stats: state.draftStats,
-      noteValue: draft.globalNote,
-      canSave: state.hasEditor,
-    );
-  }
-
-  static List<_PlaceListItem> _buildPlaceItems({
-    required ServerSnapshot snapshot,
-    required EditableDraft draft,
-    required List<GeoCandidate> candidates,
-  }) {
-    final candidateByIndex = <int, GeoCandidate>{};
     for (int i = 0; i < candidates.length; i++) {
-      candidateByIndex[i] = candidates[i];
-    }
-
-    final items = <_PlaceListItem>[];
-    final cuts = <int>{...PlanQueryPlacesHelpers.normalizedCuts(draft)};
-
-    for (int i = 0; i < draft.placeOrder.length; i++) {
-      final placeId = draft.placeOrder[i];
-      final place = snapshot.placeById[placeId];
-      if (place == null) continue;
-      items.add(
-        _PlaceListItem(
+      final fallbackId = 'candidate_${i + 1}';
+      final placeId = i < order.length ? order[i] : fallbackId;
+      placeItems.add(
+        _PlaceItem(
           placeId: placeId,
-          name: place.name,
-          candidate: candidateByIndex[i] ??
-              GeoCandidate(
-                name: place.name,
-                latitude: place.latitude,
-                longitude: place.longitude,
-              ),
+          candidate: candidates[i],
           index: i,
-          day: PlanQueryPlacesHelpers.dayAtIndex(i, cuts),
         ),
       );
     }
-    return items;
+
+    final renderItems = <_RenderItem>[];
+    for (int i = 0; i < placeItems.length; i++) {
+      if (i == 0 || cuts.contains(i)) {
+        renderItems.add(
+          _RenderItem.day(
+            key: 'day-${_dayAtIndex(i, cuts)}-$i',
+            day: _dayAtIndex(i, cuts),
+          ),
+        );
+      }
+      final item = placeItems[i];
+      renderItems.add(
+        _RenderItem.place(
+          key: 'place-${item.placeId}',
+          item: item,
+        ),
+      );
+    }
+
+    return _PlacesSectionContent(
+      placeItems: placeItems,
+      renderItems: renderItems,
+      dayCount: state.dayCount,
+      canEditDays: state.hasEditor && placeItems.length > 1,
+      canSave: state.hasEditor,
+      isPlanning: state.phase == PlanQueryPhase.searching,
+      selectedPlaceId: state.selectedPlaceId,
+    );
+  }
+
+  static int _dayAtIndex(int index, Set<int> cuts) {
+    var day = 1;
+    for (final cut in cuts) {
+      if (cut <= index) day += 1;
+    }
+    return day;
   }
 }
 
-class _PlacesSectionContent extends ConsumerStatefulWidget {
+class _PlacesSectionContent extends ConsumerWidget {
   const _PlacesSectionContent({
-    required this.items,
+    required this.placeItems,
+    required this.renderItems,
     required this.dayCount,
-    required this.dayCuts,
-    required this.selectedPlaceId,
-    required this.activeDayIndex,
-    required this.isPlanning,
-    required this.stats,
-    required this.noteValue,
+    required this.canEditDays,
     required this.canSave,
+    required this.isPlanning,
+    required this.selectedPlaceId,
   });
 
-  final List<_PlaceListItem> items;
+  final List<_PlaceItem> placeItems;
+  final List<_RenderItem> renderItems;
   final int dayCount;
-  final List<int> dayCuts;
-  final String? selectedPlaceId;
-  final int activeDayIndex;
-  final bool isPlanning;
-  final DraftStats stats;
-  final String noteValue;
+  final bool canEditDays;
   final bool canSave;
+  final bool isPlanning;
+  final String? selectedPlaceId;
 
   @override
-  ConsumerState<_PlacesSectionContent> createState() =>
-      _PlacesSectionContentState();
-}
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final listHeight = math.min(
+      420.0,
+      math.max(124.0, renderItems.length * 72.0),
+    );
 
-class _PlacesSectionContentState extends ConsumerState<_PlacesSectionContent> {
-  List<int>? _previewCuts;
-  int? _draggingCutIndex;
-
-  void _openAddPlace() {
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const AddPlacePage()),
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Toolbar(
+            dayCount: dayCount,
+            placeCount: placeItems.length,
+            canDecreaseDay: canEditDays && dayCount > 1,
+            canIncreaseDay: canEditDays && dayCount < placeItems.length,
+            isPlanning: isPlanning,
+            canSave: canSave,
+            onDecreaseDay: () =>
+                ref.read(planQueryProvider.notifier).setDayCount(dayCount - 1),
+            onIncreaseDay: () =>
+                ref.read(planQueryProvider.notifier).setDayCount(dayCount + 1),
+            onAddPlace: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const AddPlacePage()),
+            ),
+            onSave: () => _savePlan(context, ref),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            canEditDays ? '长按 Day 标签拖动到下一个地点，调整每天的分界位置' : '地点列表',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Container(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surface,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+            ),
+            child: SizedBox(
+              height: listHeight,
+              child: ReorderableListView.builder(
+                buildDefaultDragHandles: false,
+                padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
+                itemCount: renderItems.length,
+                proxyDecorator: (child, index, animation) {
+                  return Material(
+                    color: Colors.transparent,
+                    child: FadeTransition(
+                      opacity: animation.drive(
+                        Tween<double>(begin: 0.92, end: 1.0),
+                      ),
+                      child: child,
+                    ),
+                  );
+                },
+                onReorder: canEditDays
+                    ? (oldIndex, newIndex) => _onReorderDays(
+                          ref,
+                          oldIndex: oldIndex,
+                          newIndex: newIndex,
+                        )
+                    : (_, __) {},
+                itemBuilder: (context, index) {
+                  final renderItem = renderItems[index];
+                  if (renderItem.kind == _RenderKind.day) {
+                    return _buildDayItem(
+                      context,
+                      renderItem,
+                      canDrag: canEditDays && renderItem.day! > 1,
+                    );
+                  }
+                  return _buildPlaceItem(
+                    context,
+                    ref,
+                    renderItem.item!,
+                    isSelected: selectedPlaceId == renderItem.item!.placeId,
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
-  void _selectPlace(_PlaceListItem item) {
-    ref.read(planQueryProvider.notifier).selectPlace(item.placeId);
-  }
-
-  void _setActiveDay(int day) {
-    ref.read(planQueryProvider.notifier).setActiveDay(day - 1);
-  }
-
-  void _changeDayCount(int delta) {
-    ref.read(planQueryProvider.notifier).setDayCount(widget.dayCount + delta);
-  }
-
-  void _startDayPreview(int cutIndex) {
-    setState(() {
-      _draggingCutIndex = cutIndex;
-      _previewCuts = List<int>.from(widget.dayCuts);
-    });
-  }
-
-  void _previewDayMove(int cutIndex, int nextPosition) {
-    final preview = _movedCuts(
-      baseCuts: widget.dayCuts,
-      cutIndex: cutIndex,
-      nextPosition: nextPosition,
-      placeCount: widget.items.length,
+  Widget _buildDayItem(
+    BuildContext context,
+    _RenderItem renderItem, {
+    required bool canDrag,
+  }) {
+    final theme = Theme.of(context);
+    final chip = Container(
+      key: ValueKey(renderItem.key),
+      margin: const EdgeInsets.only(bottom: 8),
+      child: _DayPill(
+        day: renderItem.day!,
+        canDrag: canDrag,
+        child: Row(
+          children: [
+            const Icon(Icons.calendar_today_rounded, size: 14),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Day ${renderItem.day}',
+                style: TextStyle(
+                  color: theme.colorScheme.primary,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            if (canDrag)
+              Icon(
+                Icons.drag_indicator_rounded,
+                size: 18,
+                color: theme.colorScheme.primary,
+              ),
+          ],
+        ),
+      ),
     );
-    if (listEquals(preview, _previewCuts)) return;
-    setState(() {
-      _draggingCutIndex = cutIndex;
-      _previewCuts = preview;
-    });
+
+    if (!canDrag) return chip;
+
+    return ReorderableDelayedDragStartListener(
+      key: ValueKey('drag-${renderItem.key}'),
+      index: renderItems.indexOf(renderItem),
+      child: chip,
+    );
   }
 
-  void _commitDayMove(int cutIndex, int nextPosition) {
-    _clearDayPreview();
-    ref.read(planQueryProvider.notifier).moveDayCut(cutIndex, nextPosition);
+  Widget _buildPlaceItem(
+    BuildContext context,
+    WidgetRef ref,
+    _PlaceItem item, {
+    required bool isSelected,
+  }) {
+    return Container(
+      key: ValueKey('row-${item.placeId}'),
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Dismissible(
+        key: ValueKey('dismiss-${item.placeId}'),
+        direction: DismissDirection.endToStart,
+        background: const SizedBox.shrink(),
+        secondaryBackground: const _DeleteBackground(),
+        onDismissed: (_) => _onPlaceDismissed(context, ref, item),
+        child: _PlaceCard(
+          item: item,
+          isSelected: isSelected,
+          onTap: () =>
+              ref.read(planQueryProvider.notifier).selectPlace(item.placeId),
+        ),
+      ),
+    );
   }
 
-  void _clearDayPreview() {
-    if (_previewCuts == null && _draggingCutIndex == null) return;
-    setState(() {
-      _previewCuts = null;
-      _draggingCutIndex = null;
-    });
+  void _onReorderDays(
+    WidgetRef ref, {
+    required int oldIndex,
+    required int newIndex,
+  }) {
+    if (oldIndex < 0 || oldIndex >= renderItems.length) return;
+    if (newIndex > oldIndex) newIndex -= 1;
+    if (newIndex < 0 || newIndex >= renderItems.length) return;
+
+    final dragged = renderItems[oldIndex];
+    if (dragged.kind != _RenderKind.day || (dragged.day ?? 1) <= 1) return;
+
+    final reordered = List<_RenderItem>.from(renderItems);
+    final moved = reordered.removeAt(oldIndex);
+    reordered.insert(newIndex, moved);
+
+    final nextCuts = _extractCuts(reordered, placeItems.length);
+    ref.read(planQueryProvider.notifier).setDayCuts(nextCuts);
   }
 
-  Future<void> _savePlan() async {
+  List<int> _extractCuts(List<_RenderItem> items, int placeCount) {
+    if (placeCount < 2) return const [];
+
+    final cuts = <int>[];
+    var seenPlaces = 0;
+    for (final item in items) {
+      if (item.kind == _RenderKind.place) {
+        seenPlaces += 1;
+        continue;
+      }
+      final day = item.day ?? 1;
+      if (day <= 1) continue;
+      if (seenPlaces > 0 && seenPlaces < placeCount) {
+        cuts.add(seenPlaces);
+      }
+    }
+    return cuts.toSet().toList()..sort();
+  }
+
+  void _onPlaceDismissed(
+    BuildContext context,
+    WidgetRef ref,
+    _PlaceItem item,
+  ) {
+    final removed =
+        ref.read(planQueryProvider.notifier).removePlaceAt(item.index);
+    if (removed == null) return;
+
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('已删除 ${item.candidate.name}'),
+          action: SnackBarAction(
+            label: '撤销',
+            onPressed: () {
+              ref
+                  .read(planQueryProvider.notifier)
+                  .insertGeoCandidate(item.index, removed);
+            },
+          ),
+        ),
+      );
+  }
+
+  Future<void> _savePlan(BuildContext context, WidgetRef ref) async {
     final pb = PocketBaseService.instance;
     if (pb.hasLoggedInUser) {
       final result = await ref
           .read(planQueryProvider.notifier)
           .saveCurrentPlan(syncToPocketBase: true);
-      if (!mounted) return;
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(result.message)),
       );
@@ -181,7 +340,7 @@ class _PlacesSectionContentState extends ConsumerState<_PlacesSectionContent> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('登录后可云端同步'),
-        content: const Text('当前为游客模式。你可以先登录再保存，或仅保存到本地 Isar。'),
+        content: const Text('当前为游客模式。你可以先登录再保存，或仅保存到本地。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, 'local'),
@@ -199,12 +358,12 @@ class _PlacesSectionContentState extends ConsumerState<_PlacesSectionContent> {
       ),
     );
 
-    if (!mounted || choice == null) return;
+    if (!context.mounted || choice == null) return;
     if (choice == 'login') {
       await Navigator.of(context).push(
         MaterialPageRoute(builder: (_) => const SettingsPage()),
       );
-      if (!mounted) return;
+      if (!context.mounted) return;
       if (!PocketBaseService.instance.hasLoggedInUser) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('未检测到登录，已取消保存')),
@@ -214,7 +373,7 @@ class _PlacesSectionContentState extends ConsumerState<_PlacesSectionContent> {
       final result = await ref
           .read(planQueryProvider.notifier)
           .saveCurrentPlan(syncToPocketBase: true);
-      if (!mounted) return;
+      if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(result.message)),
       );
@@ -224,233 +383,10 @@ class _PlacesSectionContentState extends ConsumerState<_PlacesSectionContent> {
     final result = await ref
         .read(planQueryProvider.notifier)
         .saveCurrentPlan(syncToPocketBase: false);
-    if (!mounted) return;
+    if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(result.message)),
     );
-  }
-
-  void _onPlaceDismissed(_PlaceListItem item) {
-    final removed =
-        ref.read(planQueryProvider.notifier).removePlaceAt(item.index);
-    if (removed == null || !mounted) return;
-
-    ScaffoldMessenger.of(context)
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('已删除 ${item.name}'),
-          action: SnackBarAction(
-            label: '撤销',
-            onPressed: () {
-              ref
-                  .read(planQueryProvider.notifier)
-                  .insertGeoCandidate(item.index, removed);
-            },
-          ),
-        ),
-      );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final effectiveCuts = (_previewCuts ?? widget.dayCuts).toSet();
-    final actualCuts = widget.dayCuts.toSet();
-
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _Toolbar(
-            dayCount: widget.dayCount,
-            placeCount: widget.items.length,
-            onDecreaseDay:
-                widget.dayCount <= 1 ? null : () => _changeDayCount(-1),
-            onIncreaseDay: widget.dayCount >= widget.items.length
-                ? null
-                : () => _changeDayCount(1),
-            onAddPlace: _openAddPlace,
-          ),
-          const SizedBox(height: 10),
-          _DraftStatsCard(stats: widget.stats),
-          const SizedBox(height: 10),
-          Container(
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
-              ),
-            ),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 360),
-              child: Scrollbar(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-                  children: [
-                    for (int i = 0; i < widget.items.length; i++) ...[
-                      AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 230),
-                        switchInCurve: Curves.easeOutCubic,
-                        switchOutCurve: Curves.easeInCubic,
-                        child: (i == 0 || effectiveCuts.contains(i))
-                            ? _DayDragTarget(
-                                key: ValueKey(
-                                  'day-target-$i-${PlanQueryPlacesHelpers.dayAtIndex(i, effectiveCuts)}',
-                                ),
-                                slotIndex: i,
-                                enabled: i > 0,
-                                onPreview: _previewDayMove,
-                                onAccept: _commitDayMove,
-                                childBuilder: (isHovering) => _DayChip(
-                                  day: PlanQueryPlacesHelpers.dayAtIndex(
-                                    i,
-                                    effectiveCuts,
-                                  ),
-                                  isActive: widget.activeDayIndex ==
-                                      PlanQueryPlacesHelpers.dayAtIndex(
-                                            i,
-                                            effectiveCuts,
-                                          ) -
-                                          1,
-                                  isHovering: isHovering,
-                                  draggableCutIndex:
-                                      PlanQueryPlacesHelpers.dayAtIndex(
-                                                i,
-                                                effectiveCuts,
-                                              ) <=
-                                              1
-                                          ? null
-                                          : PlanQueryPlacesHelpers.dayAtIndex(
-                                                i,
-                                                effectiveCuts,
-                                              ) -
-                                              2,
-                                  onTap: () => _setActiveDay(
-                                    PlanQueryPlacesHelpers.dayAtIndex(
-                                      i,
-                                      effectiveCuts,
-                                    ),
-                                  ),
-                                  onDragStarted: _startDayPreview,
-                                  onDragCanceled: _clearDayPreview,
-                                  onDragCompleted: _clearDayPreview,
-                                ),
-                              )
-                            : const SizedBox.shrink(),
-                      ),
-                      AnimatedSlide(
-                        duration: const Duration(milliseconds: 180),
-                        curve: Curves.easeOutCubic,
-                        offset: PlanQueryPlacesHelpers.dayAtIndex(
-                                  i,
-                                  effectiveCuts,
-                                ) !=
-                                PlanQueryPlacesHelpers.dayAtIndex(
-                                  i,
-                                  actualCuts,
-                                )
-                            ? const Offset(0, -0.03)
-                            : Offset.zero,
-                        child: _DayDragTarget(
-                          slotIndex: i,
-                          enabled: i > 0,
-                          onPreview: _previewDayMove,
-                          onAccept: _commitDayMove,
-                          childBuilder: (isHovering) => Dismissible(
-                            key: ValueKey('place-${widget.items[i].placeId}'),
-                            direction: DismissDirection.endToStart,
-                            background: const SizedBox.shrink(),
-                            secondaryBackground: const _DeleteBackground(
-                              label: '删除地点',
-                            ),
-                            onDismissed: (_) =>
-                                _onPlaceDismissed(widget.items[i]),
-                            child: _PlaceTile(
-                              item: widget.items[i],
-                              day: PlanQueryPlacesHelpers.dayAtIndex(
-                                i,
-                                effectiveCuts,
-                              ),
-                              isPreviewing: _draggingCutIndex != null,
-                              isHovering: isHovering,
-                              isSelected: widget.selectedPlaceId ==
-                                  widget.items[i].placeId,
-                              onTap: () => _selectPlace(widget.items[i]),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 10),
-          _GlobalNoteCard(
-            key: ValueKey('note-${widget.noteValue.hashCode}'),
-            initialValue: widget.noteValue,
-            onSaved: (text) =>
-                ref.read(planQueryProvider.notifier).setGlobalNote(text),
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            width: double.infinity,
-            child: FilledButton.icon(
-              onPressed: widget.isPlanning
-                  ? null
-                  : (widget.canSave ? _savePlan : null),
-              icon: widget.isPlanning
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Icon(Icons.save_outlined, size: 18),
-              label: Text(widget.isPlanning ? '规划中…' : '保存'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  List<int> _movedCuts({
-    required List<int> baseCuts,
-    required int cutIndex,
-    required int nextPosition,
-    required int placeCount,
-  }) {
-    if (placeCount < 2) return const [];
-    final cuts = List<int>.from(baseCuts)..sort();
-    if (cutIndex < 0 || cutIndex >= cuts.length) return cuts;
-    final oldPos = cuts[cutIndex];
-    final targetPos = nextPosition.clamp(1, placeCount - 1);
-    if (oldPos == targetPos) return cuts;
-
-    final merged = <int>[];
-    for (int i = 0; i < cuts.length; i++) {
-      if (i == cutIndex) continue;
-      final cut = cuts[i];
-      if (targetPos > oldPos) {
-        if (cut <= oldPos || cut > targetPos) {
-          merged.add(cut);
-        }
-      } else {
-        if (cut < targetPos || cut >= oldPos) {
-          merged.add(cut);
-        }
-      }
-    }
-    merged.add(targetPos);
-    return merged.toSet().where((e) => e > 0 && e < placeCount).toList()
-      ..sort();
   }
 }
 
@@ -458,16 +394,26 @@ class _Toolbar extends StatelessWidget {
   const _Toolbar({
     required this.dayCount,
     required this.placeCount,
+    required this.canDecreaseDay,
+    required this.canIncreaseDay,
+    required this.isPlanning,
+    required this.canSave,
     required this.onDecreaseDay,
     required this.onIncreaseDay,
     required this.onAddPlace,
+    required this.onSave,
   });
 
   final int dayCount;
   final int placeCount;
-  final VoidCallback? onDecreaseDay;
-  final VoidCallback? onIncreaseDay;
+  final bool canDecreaseDay;
+  final bool canIncreaseDay;
+  final bool isPlanning;
+  final bool canSave;
+  final VoidCallback onDecreaseDay;
+  final VoidCallback onIncreaseDay;
   final VoidCallback onAddPlace;
+  final VoidCallback onSave;
 
   @override
   Widget build(BuildContext context) {
@@ -475,7 +421,7 @@ class _Toolbar extends StatelessWidget {
     return Row(
       children: [
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: theme.colorScheme.surface,
             borderRadius: BorderRadius.circular(999),
@@ -487,22 +433,22 @@ class _Toolbar extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               IconButton(
-                onPressed: onDecreaseDay,
+                onPressed: canDecreaseDay ? onDecreaseDay : null,
                 visualDensity: VisualDensity.compact,
-                splashRadius: 16,
-                icon: const Icon(Icons.remove_circle_outline, size: 17),
+                splashRadius: 18,
+                icon: const Icon(Icons.remove_circle_outline, size: 18),
               ),
               Text(
                 '$dayCount 天 · $placeCount 个地点',
                 style: theme.textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
               IconButton(
-                onPressed: onIncreaseDay,
+                onPressed: canIncreaseDay ? onIncreaseDay : null,
                 visualDensity: VisualDensity.compact,
-                splashRadius: 16,
-                icon: const Icon(Icons.add_circle_outline, size: 17),
+                splashRadius: 18,
+                icon: const Icon(Icons.add_circle_outline, size: 18),
               ),
             ],
           ),
@@ -513,200 +459,72 @@ class _Toolbar extends StatelessWidget {
           icon: const Icon(Icons.add_location_alt_outlined, size: 18),
           label: const Text('添加地点'),
         ),
+        const SizedBox(width: 8),
+        IconButton.filledTonal(
+          onPressed: canSave && !isPlanning ? onSave : null,
+          icon: isPlanning
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.save_outlined),
+        ),
       ],
     );
   }
 }
 
-class _DayChip extends StatelessWidget {
-  const _DayChip({
+class _DayPill extends StatelessWidget {
+  const _DayPill({
     required this.day,
-    required this.isActive,
-    required this.isHovering,
-    required this.draggableCutIndex,
-    required this.onTap,
-    required this.onDragStarted,
-    required this.onDragCanceled,
-    required this.onDragCompleted,
+    required this.canDrag,
+    required this.child,
   });
 
   final int day;
-  final bool isActive;
-  final bool isHovering;
-  final int? draggableCutIndex;
-  final VoidCallback onTap;
-  final ValueChanged<int> onDragStarted;
-  final VoidCallback onDragCanceled;
-  final VoidCallback onDragCompleted;
+  final bool canDrag;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final chip = _TimelineCard(
-      width: 164,
-      isHovering: isHovering,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      color: isActive
-          ? theme.colorScheme.primaryContainer
-          : theme.colorScheme.tertiaryContainer.withValues(alpha: 0.55),
-      borderColor: isActive
-          ? theme.colorScheme.primary
-          : theme.colorScheme.tertiary.withValues(alpha: 0.6),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: Row(
-          children: [
-            Icon(
-              Icons.calendar_today_rounded,
-              size: 14,
-              color: isActive
-                  ? theme.colorScheme.primary
-                  : theme.colorScheme.onTertiaryContainer,
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Day $day',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w800,
-                  color: isActive
-                      ? theme.colorScheme.primary
-                      : theme.colorScheme.onTertiaryContainer,
-                ),
-              ),
-            ),
-            if (draggableCutIndex != null)
-              Icon(
-                Icons.drag_indicator_rounded,
-                size: 18,
-                color: isActive
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onTertiaryContainer,
-              ),
-          ],
-        ),
-      ),
-    );
-
-    if (draggableCutIndex == null) return chip;
-
-    return LongPressDraggable<int>(
-      data: draggableCutIndex,
-      onDragStarted: () => onDragStarted(draggableCutIndex!),
-      onDraggableCanceled: (_, __) => onDragCanceled(),
-      onDragCompleted: onDragCompleted,
-      onDragEnd: (_) => onDragCanceled(),
-      feedback: Material(
-        color: Colors.transparent,
-        child: Opacity(
-          opacity: 0.95,
-          child: chip,
-        ),
-      ),
-      childWhenDragging: Opacity(opacity: 0.45, child: chip),
-      child: chip,
-    );
-  }
-}
-
-class _DayDragTarget extends StatelessWidget {
-  const _DayDragTarget({
-    super.key,
-    required this.slotIndex,
-    required this.enabled,
-    required this.onPreview,
-    required this.onAccept,
-    required this.childBuilder,
-  });
-
-  final int slotIndex;
-  final bool enabled;
-  final void Function(int cutIndex, int nextPosition) onPreview;
-  final void Function(int cutIndex, int nextPosition) onAccept;
-  final Widget Function(bool isHovering) childBuilder;
-
-  @override
-  Widget build(BuildContext context) {
-    if (!enabled) {
-      return childBuilder(false);
-    }
-
-    return DragTarget<int>(
-      onWillAcceptWithDetails: (_) => true,
-      onMove: (details) => onPreview(details.data, slotIndex),
-      onAcceptWithDetails: (details) => onAccept(details.data, slotIndex),
-      builder: (context, candidateData, rejectedData) {
-        return childBuilder(candidateData.isNotEmpty);
-      },
-    );
-  }
-}
-
-class _TimelineCard extends StatelessWidget {
-  const _TimelineCard({
-    required this.child,
-    required this.color,
-    required this.borderColor,
-    required this.padding,
-    this.width,
-    this.isHovering = false,
-  });
-
-  final Widget child;
-  final Color color;
-  final Color borderColor;
-  final EdgeInsetsGeometry padding;
-  final double? width;
-  final bool isHovering;
-
-  @override
-  Widget build(BuildContext context) {
     return AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
+      duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
-      margin: const EdgeInsets.only(bottom: 8),
-      width: width,
-      padding: padding,
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
       decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor),
-        boxShadow: isHovering
+        color: theme.colorScheme.primaryContainer,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(
+          color: theme.colorScheme.primary.withValues(alpha: 0.75),
+        ),
+        boxShadow: canDrag
             ? [
                 BoxShadow(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .primary
-                      .withValues(alpha: 0.16),
+                  color: theme.colorScheme.primary.withValues(alpha: 0.14),
                   blurRadius: 14,
                   offset: const Offset(0, 4),
                 ),
               ]
             : const [],
       ),
-      child: child,
+      child: IconTheme(
+        data: IconThemeData(color: theme.colorScheme.primary),
+        child: child,
+      ),
     );
   }
 }
 
-class _PlaceTile extends StatelessWidget {
-  const _PlaceTile({
+class _PlaceCard extends StatelessWidget {
+  const _PlaceCard({
     required this.item,
-    required this.day,
-    required this.isPreviewing,
-    required this.isHovering,
     required this.isSelected,
     required this.onTap,
   });
 
-  final _PlaceListItem item;
-  final int day;
-  final bool isPreviewing;
-  final bool isHovering;
+  final _PlaceItem item;
   final bool isSelected;
   final VoidCallback onTap;
 
@@ -716,67 +534,65 @@ class _PlaceTile extends StatelessWidget {
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
-        child: _TimelineCard(
-          isHovering: isHovering,
+        child: Ink(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-          color: isSelected
-              ? theme.colorScheme.primaryContainer.withValues(alpha: 0.85)
-              : (isPreviewing
-                  ? theme.colorScheme.surfaceContainerHighest.withValues(
-                      alpha: 0.62,
-                    )
-                  : theme.colorScheme.surfaceContainerHighest.withValues(
-                      alpha: 0.44,
-                    )),
-          borderColor: isSelected
-              ? theme.colorScheme.primary
-              : theme.colorScheme.outlineVariant.withValues(alpha: 0.36),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? theme.colorScheme.primaryContainer.withValues(alpha: 0.92)
+                : theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.42,
+                  ),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isSelected
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.outlineVariant.withValues(alpha: 0.4),
+            ),
+          ),
           child: Row(
             children: [
               Container(
-                width: 28,
-                height: 28,
+                width: 30,
+                height: 30,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  shape: BoxShape.circle,
                   color: isSelected
                       ? theme.colorScheme.primary
                       : theme.colorScheme.primary.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
                 ),
                 child: Text(
                   '${item.index + 1}',
                   style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
                     color: isSelected
                         ? theme.colorScheme.onPrimary
                         : theme.colorScheme.primary,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 12,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      item.name,
+                      item.candidate.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: theme.colorScheme.onSurface,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Day $day · 点击地图聚焦，左滑删除',
-                      style: TextStyle(
-                        fontSize: 11,
+                      '${item.candidate.latitude.toStringAsFixed(4)}, ${item.candidate.longitude.toStringAsFixed(4)}',
+                      style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.outline,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -784,7 +600,6 @@ class _PlaceTile extends StatelessWidget {
               ),
               Icon(
                 Icons.chevron_right_rounded,
-                size: 18,
                 color: theme.colorScheme.outline,
               ),
             ],
@@ -796,241 +611,67 @@ class _PlaceTile extends StatelessWidget {
 }
 
 class _DeleteBackground extends StatelessWidget {
-  const _DeleteBackground({required this.label});
-
-  final String label;
+  const _DeleteBackground();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.symmetric(horizontal: 16),
       alignment: Alignment.centerRight,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       decoration: BoxDecoration(
-        color: Colors.red.shade500,
-        borderRadius: BorderRadius.circular(14),
+        color: Theme.of(context).colorScheme.errorContainer,
+        borderRadius: BorderRadius.circular(16),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          const Icon(Icons.delete_outline, color: Colors.white, size: 18),
-          const SizedBox(width: 6),
-          Text(
-            label,
-            style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
+      child: Icon(
+        Icons.delete_outline,
+        color: Theme.of(context).colorScheme.onErrorContainer,
       ),
     );
   }
 }
 
-class _DraftStatsCard extends StatelessWidget {
-  const _DraftStatsCard({required this.stats});
-
-  final DraftStats stats;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _StatItem(
-              label: '总里程',
-              value: '${stats.totalDistanceKm.toStringAsFixed(1)} km',
-            ),
-          ),
-          Expanded(
-            child: _StatItem(
-              label: '总时长',
-              value: '${stats.totalDurationHours.toStringAsFixed(1)} h',
-            ),
-          ),
-          if (stats.hasPlaceholder)
-            Tooltip(
-              message: '含本地估算路段，保存后可获取真实路线',
-              child: Icon(
-                Icons.info_outline,
-                size: 16,
-                color: theme.colorScheme.primary,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatItem extends StatelessWidget {
-  const _StatItem({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            color: Theme.of(context).colorScheme.outline,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _GlobalNoteCard extends StatefulWidget {
-  const _GlobalNoteCard({
-    super.key,
-    required this.initialValue,
-    required this.onSaved,
-  });
-
-  final String initialValue;
-  final ValueChanged<String> onSaved;
-
-  @override
-  State<_GlobalNoteCard> createState() => _GlobalNoteCardState();
-}
-
-class _GlobalNoteCardState extends State<_GlobalNoteCard> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialValue);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: Theme.of(context)
-              .colorScheme
-              .outlineVariant
-              .withValues(alpha: 0.5),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '备注',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-          const SizedBox(height: 6),
-          TextField(
-            controller: _controller,
-            maxLines: 3,
-            minLines: 2,
-            decoration: const InputDecoration(
-              hintText: '输入行程备注（如住宿、饮食、预算提醒）',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton(
-              onPressed: () => widget.onSaved(_controller.text),
-              child: const Text('保存备注'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PlaceListItem {
-  const _PlaceListItem({
+class _PlaceItem {
+  const _PlaceItem({
     required this.placeId,
-    required this.name,
     required this.candidate,
     required this.index,
-    required this.day,
   });
 
   final String placeId;
-  final String name;
   final GeoCandidate candidate;
   final int index;
-  final int day;
 }
 
-class PlanQueryPlacesHelpers {
-  static List<int> normalizedCuts(EditableDraft draft) {
-    final order = draft.placeOrder;
-    final dayAssignments = draft.dayAssignments;
-    final orderSet = order.toSet();
-    final seen = <String>{};
-    final sortedDays = dayAssignments.keys.toList()..sort();
-    final counts = <int>[];
+enum _RenderKind { day, place }
 
-    for (final day in sortedDays) {
-      final list = dayAssignments[day] ?? const <String>[];
-      var count = 0;
-      for (final id in list) {
-        if (!orderSet.contains(id)) continue;
-        if (!seen.add(id)) continue;
-        count++;
-      }
-      if (count > 0) counts.add(count);
-    }
+class _RenderItem {
+  const _RenderItem._({
+    required this.kind,
+    required this.key,
+    this.day,
+    this.item,
+  });
 
-    final missing = order.length - seen.length;
-    if (counts.isEmpty) {
-      counts.add(order.length);
-    } else if (missing > 0) {
-      counts[counts.length - 1] = counts.last + missing;
-    }
+  const _RenderItem.day({
+    required String key,
+    required int day,
+  }) : this._(
+          kind: _RenderKind.day,
+          key: key,
+          day: day,
+        );
 
-    final cuts = <int>[];
-    var offset = 0;
-    for (int i = 0; i < counts.length - 1; i++) {
-      offset += counts[i];
-      if (offset > 0 && offset < order.length) {
-        cuts.add(offset);
-      }
-    }
-    return cuts;
-  }
+  const _RenderItem.place({
+    required String key,
+    required _PlaceItem item,
+  }) : this._(
+          kind: _RenderKind.place,
+          key: key,
+          item: item,
+        );
 
-  static int dayAtIndex(int index, Set<int> cuts) {
-    var day = 1;
-    for (final cut in cuts.toList()..sort()) {
-      if (index >= cut) {
-        day++;
-      } else {
-        break;
-      }
-    }
-    return day;
-  }
+  final _RenderKind kind;
+  final String key;
+  final int? day;
+  final _PlaceItem? item;
 }

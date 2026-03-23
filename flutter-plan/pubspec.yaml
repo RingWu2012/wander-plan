@@ -88,5 +88,6 @@ flutter:
   assets:
     - assets/images/
     - assets/icons/
+    - assets/sprite/
     - assets/styles/
     - assets/source/

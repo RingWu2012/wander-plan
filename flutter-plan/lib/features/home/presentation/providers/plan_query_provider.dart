@@ -668,6 +668,19 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     _analytics.logEvent('plan_day_count_updated', params: {'days': targetDays});
   }
 
+  void setDayCuts(List<int> dayCuts) {
+    final draft = state.editableDraft;
+    if (draft == null) return;
+    final placeCount = draft.placeOrder.length;
+    if (placeCount <= 0) return;
+    final normalized = _normalizeDayCuts(dayCuts, placeCount: placeCount);
+    _applyDayCuts(normalized);
+    _analytics.logEvent(
+      'plan_day_cuts_updated',
+      params: {'count': normalized.length},
+    );
+  }
+
   /// 拖拽更新某条分割线位置（位置是 placeOrder 的切分索引）。
   void moveDayCut(int cutIndex, int nextPosition) {
     final draft = state.editableDraft;

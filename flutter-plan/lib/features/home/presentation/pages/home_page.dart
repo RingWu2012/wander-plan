@@ -11,7 +11,6 @@ import '../providers/plan_query_provider.dart';
 import '../controllers/home_map_controller.dart';
 import '../widgets/plan_input_section.dart';
 import '../widgets/places_section.dart';
-import '../widgets/recent_drafts_section.dart';
 
 /// 首页
 class HomePage extends ConsumerStatefulWidget {
@@ -234,7 +233,6 @@ class _HomePageState extends ConsumerState<HomePage>
         _previewPlanFromCandidates(state.selectedCandidates),
         candidates: state.selectedCandidates,
         focusedPlaceId: state.selectedPlaceId,
-        activeDayIndex: state.activeDayIndex,
       );
       return;
     }
@@ -246,7 +244,6 @@ class _HomePageState extends ConsumerState<HomePage>
         vroomResponse: state.vroomResponse,
         candidates: state.selectedCandidates,
         focusedPlaceId: state.selectedPlaceId,
-        activeDayIndex: state.activeDayIndex,
       );
       return;
     }
@@ -265,7 +262,6 @@ class _HomePageState extends ConsumerState<HomePage>
       _previewPlanFromCandidates(state.selectedCandidates),
       candidates: state.selectedCandidates,
       focusedPlaceId: state.selectedPlaceId,
-      activeDayIndex: state.activeDayIndex,
     );
   }
 
@@ -471,19 +467,14 @@ class _BottomPanelState extends ConsumerState<_BottomPanel> {
                     ref.read(planQueryProvider.notifier).submitTextQuery(text),
               ),
             ),
-            RecentDraftsSection(
-              compact: state.hasEditor || state.selectedCandidates.isNotEmpty,
-            ),
-
             // 内容滚动区：占满剩余空间
             Expanded(
               child: CustomScrollView(
                 controller: widget.scrollController,
                 slivers: [
-                  // 已有草稿时持续展示地点列表，避免请求中面板闪退
-                  if (state.hasEditor && state.selectedCandidates.isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: PlacesSection(locations: state.activeLocations),
+                  if (state.selectedCandidates.isNotEmpty)
+                    const SliverToBoxAdapter(
+                      child: PlacesSection(),
                     ),
 
                   // 安全区域补偿

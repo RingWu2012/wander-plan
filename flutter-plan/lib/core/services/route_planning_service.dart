@@ -274,6 +274,7 @@ class VroomResponse {
     this.dailyItineraries = const [],
     this.totalDurationHours,
     this.totalDistanceKm,
+    this.overviewGeometry,
   });
 
   final List<VroomRoute> routes;
@@ -283,6 +284,7 @@ class VroomResponse {
   final List<VroomDailyItinerary> dailyItineraries; // 新接口：按天行程
   final double? totalDurationHours; // 新接口：总时长（小时）
   final double? totalDistanceKm; // 新接口：总距离（公里）
+  final String? overviewGeometry; // 新接口：完整路线 polyline
 
   factory VroomResponse.fromJson(Map<String, dynamic> json) {
     // computing_times may live directly on root or inside summary
@@ -320,6 +322,7 @@ class VroomResponse {
       totalDistanceKm: json['totalDistance'] == null
           ? null
           : _toDouble(json['totalDistance']),
+      overviewGeometry: json['overviewGeometry'] as String?,
     );
   }
 
@@ -332,6 +335,7 @@ class VroomResponse {
           'dailyItineraries': dailyItineraries.map((d) => d.toJson()).toList(),
         if (totalDurationHours != null) 'totalDuration': totalDurationHours,
         if (totalDistanceKm != null) 'totalDistance': totalDistanceKm,
+        if (overviewGeometry != null) 'overviewGeometry': overviewGeometry,
       };
 }
 

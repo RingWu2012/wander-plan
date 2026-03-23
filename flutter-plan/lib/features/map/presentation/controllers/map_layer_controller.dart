@@ -12,14 +12,18 @@ import '../../../plan/domain/models/travel_plan.dart';
 class MapLayerController {
   static const String _countriesGeoJsonAsset =
       'assets/source/countries.geojson';
+  static const String _markerPngAsset = 'assets/sprite/marker.png';
   static const String _countriesSourceId = 'wander-countries-source';
   static const String _placesSourceId = 'wander-places-source';
   static const String _selectedPlaceSourceId = 'wander-selected-place-source';
   static const String _routeSourceId = 'wander-route-source';
+  static const String _markerIconId = 'wander-marker-icon';
 
   static const String _countriesFillLayerId = 'wander-countries-fill-layer';
   static const String _countriesLineLayerId = 'wander-countries-line-layer';
   static const String _placeMarkerLayerId = 'wander-place-marker-layer';
+  static const String _placeMarkerIconLayerId =
+      'wander-place-marker-icon-layer';
   static const String _placeIndexLayerId = 'wander-place-index-layer';
   static const String _placeNameLayerId = 'wander-place-name-layer';
 
@@ -27,6 +31,8 @@ class MapLayerController {
       'wander-selected-place-halo-layer';
   static const String _selectedPlaceMarkerLayerId =
       'wander-selected-place-marker-layer';
+  static const String _selectedPlaceMarkerIconLayerId =
+      'wander-selected-place-marker-icon-layer';
   static const String _selectedPlaceNameLayerId =
       'wander-selected-place-name-layer';
 
@@ -35,6 +41,7 @@ class MapLayerController {
   MapLibreMapController? _ctrl;
   bool _styleLayersReady = false;
   bool _countriesLoaded = false;
+  bool _markerImageReady = false;
   Map<String, dynamic>? _countriesGeoJsonCache;
 
   String? _lastPlacesSignature;
@@ -45,6 +52,7 @@ class MapLayerController {
     _ctrl = controller;
     _styleLayersReady = false;
     _countriesLoaded = false;
+    _markerImageReady = false;
     _lastPlacesSignature = null;
     _lastRouteSignature = null;
     _lastFocusedPlaceId = null;
@@ -63,7 +71,6 @@ class MapLayerController {
     VroomResponse? vroomResponse,
     List<GeoCandidate> candidates = const [],
     String? focusedPlaceId,
-    int activeDayIndex = 0,
   }) async {
     final ctrl = _ctrl;
     if (ctrl == null) return;
@@ -91,7 +98,6 @@ class MapLayerController {
       plan: plan,
       routeLocations: routeLocations,
       vroomResponse: vroomResponse,
-      activeDayIndex: activeDayIndex,
     );
     final routeSignature = _buildRouteSignature(routeFeatures);
     final focusedPlace = _findLocationById(markerLocations, focusedPlaceId);
@@ -190,16 +196,32 @@ class MapLayerController {
       ),
     );
 
-    await ctrl.addCircleLayer(
-      _placesSourceId,
-      _placeMarkerLayerId,
-      const CircleLayerProperties(
-        circleColor: '#16A34A',
-        circleRadius: 6.5,
-        circleStrokeColor: '#FFFFFF',
-        circleStrokeWidth: 1.8,
-      ),
-    );
+    await _ensureMarkerImage(ctrl);
+
+    if (_markerImageReady) {
+      await ctrl.addSymbolLayer(
+        _placesSourceId,
+        _placeMarkerIconLayerId,
+        const SymbolLayerProperties(
+          iconImage: _markerIconId,
+          iconAnchor: 'bottom',
+          iconSize: 0.86,
+          iconAllowOverlap: true,
+          iconIgnorePlacement: true,
+        ),
+      );
+    } else {
+      await ctrl.addCircleLayer(
+        _placesSourceId,
+        _placeMarkerLayerId,
+        const CircleLayerProperties(
+          circleColor: '#16A34A',
+          circleRadius: 6.5,
+          circleStrokeColor: '#FFFFFF',
+          circleStrokeWidth: 1.8,
+        ),
+      );
+    }
 
     await ctrl.addSymbolLayer(
       _placesSourceId,
@@ -208,6 +230,8 @@ class MapLayerController {
         textField: '{label}',
         textFont: ['KlokanTech Noto Sans CJK Bold'],
         textSize: 11,
+        textAnchor: 'center',
+        textOffset: [0.0, -0.08],
         textColor: '#FFFFFF',
         textHaloColor: '#0F172A',
         textHaloWidth: 1.1,
@@ -243,16 +267,30 @@ class MapLayerController {
       ),
     );
 
-    await ctrl.addCircleLayer(
-      _selectedPlaceSourceId,
-      _selectedPlaceMarkerLayerId,
-      const CircleLayerProperties(
-        circleColor: '#F97316',
-        circleRadius: 7.5,
-        circleStrokeColor: '#FFFFFF',
-        circleStrokeWidth: 2.4,
-      ),
-    );
+    if (_markerImageReady) {
+      await ctrl.addSymbolLayer(
+        _selectedPlaceSourceId,
+        _selectedPlaceMarkerIconLayerId,
+        const SymbolLayerProperties(
+          iconImage: _markerIconId,
+          iconAnchor: 'bottom',
+          iconSize: 0.92,
+          iconAllowOverlap: true,
+          iconIgnorePlacement: true,
+        ),
+      );
+    } else {
+      await ctrl.addCircleLayer(
+        _selectedPlaceSourceId,
+        _selectedPlaceMarkerLayerId,
+        const CircleLayerProperties(
+          circleColor: '#F97316',
+          circleRadius: 7.5,
+          circleStrokeColor: '#FFFFFF',
+          circleStrokeWidth: 2.4,
+        ),
+      );
+    }
 
     await ctrl.addSymbolLayer(
       _selectedPlaceSourceId,
@@ -273,6 +311,22 @@ class MapLayerController {
 
     await _loadCountriesSource(ctrl);
     _styleLayersReady = true;
+  }
+
+  Future<void> _ensureMarkerImage(MapLibreMapController ctrl) async {
+    if (_markerImageReady) return;
+    try {
+      final data = await rootBundle.load(_markerPngAsset);
+      final bytes = data.buffer.asUint8List();
+      await ctrl.addImage(_markerIconId, bytes);
+      _markerImageReady = true;
+      debugPrint(
+        '[MapLayerController] marker 图标注册成功 bytes=${bytes.length}',
+      );
+    } catch (e) {
+      _markerImageReady = false;
+      debugPrint('[MapLayerController] marker 图标注册失败: $e');
+    }
   }
 
   Future<void> _loadCountriesSource(MapLibreMapController ctrl) async {
@@ -342,12 +396,45 @@ class MapLayerController {
     required TravelPlan plan,
     required List<TravelLocation> routeLocations,
     required VroomResponse? vroomResponse,
-    required int activeDayIndex,
   }) {
     final features = <Map<String, dynamic>>[];
     final locationById = {
       for (final location in routeLocations) location.id: location,
     };
+
+    final overviewCoordinates = _sanitizeLineCoordinates(
+      decodeVroomPolylineGeometry(vroomResponse?.overviewGeometry),
+    );
+    if (overviewCoordinates.length >= 2) {
+      features.add(
+        _lineFeature(
+          overviewCoordinates,
+          id: 'overview',
+          day: 1,
+        ),
+      );
+      return features;
+    }
+
+    if (plan.routes.isNotEmpty) {
+      for (final route in plan.routes) {
+        final day = _dayForRouteId(route.id, plan.dailyItineraries);
+        final coordinates = _sanitizeLineCoordinates(
+          route.points
+              .map((point) => [point.longitude, point.latitude])
+              .toList(growable: false),
+        );
+        if (coordinates.length < 2) continue;
+        features.add(
+          _lineFeature(
+            coordinates,
+            id: route.id,
+            day: day,
+          ),
+        );
+      }
+      if (features.isNotEmpty) return features;
+    }
 
     if (vroomResponse != null && vroomResponse.routes.isNotEmpty) {
       final sortedRoutes = [...vroomResponse.routes]
@@ -366,7 +453,6 @@ class MapLayerController {
               coords,
               id: 'route_${day}_$legIndex',
               day: day,
-              isActive: activeDayIndex == day - 1,
             ),
           );
         }
@@ -381,32 +467,10 @@ class MapLayerController {
                 coords,
                 id: 'route_${day}_main',
                 day: day,
-                isActive: activeDayIndex == day - 1,
               ),
             );
           }
         }
-      }
-      if (features.isNotEmpty) return features;
-    }
-
-    if (plan.routes.isNotEmpty) {
-      for (final route in plan.routes) {
-        final day = _dayForRouteId(route.id, plan.dailyItineraries);
-        final coordinates = _sanitizeLineCoordinates(
-          route.points
-              .map((point) => [point.longitude, point.latitude])
-              .toList(growable: false),
-        );
-        if (coordinates.length < 2) continue;
-        features.add(
-          _lineFeature(
-            coordinates,
-            id: route.id,
-            day: day,
-            isActive: activeDayIndex == day - 1,
-          ),
-        );
       }
       if (features.isNotEmpty) return features;
     }
@@ -428,7 +492,6 @@ class MapLayerController {
               ],
               id: 'day_${itinerary.day}_$i',
               day: itinerary.day,
-              isActive: activeDayIndex == itinerary.day - 1,
             ),
           );
         }
@@ -448,7 +511,6 @@ class MapLayerController {
           coords,
           id: 'preview',
           day: 1,
-          isActive: true,
         ),
       );
     }
@@ -469,7 +531,6 @@ class MapLayerController {
     List<List<double>> coordinates, {
     required String id,
     required int day,
-    required bool isActive,
   }) {
     return {
       'type': 'Feature',
@@ -480,7 +541,6 @@ class MapLayerController {
       },
       'properties': {
         'day': day,
-        'active': isActive,
       },
     };
   }
@@ -514,8 +574,6 @@ class MapLayerController {
       final props = feature['properties'] as Map<String, dynamic>? ?? const {};
       buffer
         ..write(props['day'])
-        ..write(':')
-        ..write(props['active'])
         ..write(':')
         ..write(coords.length);
       for (final coord in coords) {
