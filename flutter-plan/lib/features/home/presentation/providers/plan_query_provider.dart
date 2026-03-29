@@ -541,36 +541,60 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
   }
 
   /// 从已有的 TravelPlan 直接加载到状态（用于分享 / 历史记录打开）
-  void loadPlan(
+  Future<bool> loadPlan(
     TravelPlan plan, {
     VroomResponse? vroomResponse,
     Map<String, dynamic>? editorMeta,
     String? draftId,
     String? sourceType,
     String? sourcePlanId,
-  }) {
-    unawaited(
-      _applyServerResult(
+  }) async {
+    final nextSourceType =
+        _resolveSourceType(explicitSourceType: sourceType, plan: plan);
+    var resolvedVroom = vroomResponse;
+
+    if (nextSourceType == 'classic') {
+      resolvedVroom = await _resolveClassicRouteVroom(
         plan: plan,
         vroomResponse: vroomResponse,
-        editorMeta: editorMeta,
-        draftId: draftId,
-        sourceType: sourceType,
-        sourcePlanId: sourcePlanId,
-      ),
+      );
+      if (!_hasDetailedRouteGeometry(
+        plan: plan,
+        vroomResponse: resolvedVroom,
+      )) {
+        _setUnavailableRouteState(
+          plan,
+          errorMessage: '当前路线不可用',
+          sourceType: nextSourceType,
+          sourcePlanId: sourcePlanId,
+        );
+        return false;
+      }
+    }
+
+    await _applyServerResult(
+      plan: plan,
+      vroomResponse: resolvedVroom,
+      editorMeta: editorMeta,
+      draftId: draftId,
+      sourceType: sourceType,
+      sourcePlanId: sourcePlanId,
     );
+    return true;
   }
 
   Future<void> loadWorkspace(String draftId) async {
     final entry = await _workspaceService.getEntry(draftId);
     if (entry == null) return;
-    loadPlan(
-      entry.plan,
-      vroomResponse: entry.vroomResponse,
-      editorMeta: entry.editorMeta,
-      draftId: entry.draftId,
-      sourceType: entry.sourceType,
-      sourcePlanId: entry.sourcePlanId,
+    unawaited(
+      loadPlan(
+        entry.plan,
+        vroomResponse: entry.vroomResponse,
+        editorMeta: entry.editorMeta,
+        draftId: entry.draftId,
+        sourceType: entry.sourceType,
+        sourcePlanId: entry.sourcePlanId,
+      ),
     );
   }
 
@@ -931,14 +955,6 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     );
 
     unawaited(_persistWorkspace());
-
-    if (nextSourceType == 'classic' &&
-        !_hasDetailedRouteGeometry(
-          plan: basePlan,
-          vroomResponse: previewVroom,
-        )) {
-      _scheduleDraftRecompute(silent: true);
-    }
   }
 
   void _applyDraftUpdate(
@@ -1306,6 +1322,31 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     );
   }
 
+  void _setUnavailableRouteState(
+    TravelPlan plan, {
+    required String errorMessage,
+    required String sourceType,
+    String? sourcePlanId,
+  }) {
+    final selectedCandidates = plan.locations
+        .where((location) => !location.isDeleted)
+        .map(
+          (location) => GeoCandidate(
+            name: location.name,
+            latitude: location.latitude,
+            longitude: location.longitude,
+          ),
+        )
+        .toList(growable: false);
+    state = PlanQueryState(
+      phase: PlanQueryPhase.error,
+      errorMessage: errorMessage,
+      selectedCandidates: selectedCandidates,
+      currentDraftSourceType: sourceType,
+      currentDraftSourcePlanId: sourcePlanId,
+    );
+  }
+
   void _scheduleAutoReplan() {
     _autoReplanTimer?.cancel();
     if (state.selectedCandidates.length < 2) return;
@@ -1325,6 +1366,67 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
       if (!silent && state.phase == PlanQueryPhase.searching) return;
       unawaited(recomputeRouteFromDraftWithOptions(silent: silent));
     });
+  }
+
+  Future<VroomResponse?> _resolveClassicRouteVroom({
+    required TravelPlan plan,
+    VroomResponse? vroomResponse,
+  }) async {
+    if (_hasDetailedRouteGeometry(plan: plan, vroomResponse: vroomResponse)) {
+      return vroomResponse;
+    }
+
+    final activeLocations = plan.locations
+        .where((location) => !location.isDeleted)
+        .toList(growable: false);
+    if (activeLocations.length < 2) return vroomResponse;
+
+    final snapshot = ServerSnapshot.fromPlan(
+      plan: plan,
+      vroomResponse: vroomResponse,
+    );
+    final draft = _normalizeDraftForFixedOrder(
+      EditableDraft.fromSnapshot(snapshot),
+    );
+    if (draft.placeOrder.length < 2) return vroomResponse;
+
+    final placesPayload = snapshot.places
+        .map(
+          (p) => {
+            'id': p.id,
+            'name': p.name,
+            'latitude': p.latitude,
+            'longitude': p.longitude,
+          },
+        )
+        .toList(growable: false);
+    final dayPayload = _normalizeDailyAssignments(
+      order: draft.placeOrder,
+      dayAssignments: draft.dayAssignments,
+    );
+
+    final result = await _repo.routePlanningService.recomputePlan(
+      planId: snapshot.planId,
+      baseRevision: snapshot.revision,
+      travelMode: snapshot.travelMode,
+      places: placesPayload,
+      order: draft.placeOrder,
+      dailyAssignments: dayPayload,
+      notes: {
+        'global': draft.globalNote,
+        'day': draft.dayNotes.map((k, v) => MapEntry('$k', v)),
+        'place': draft.placeNotes,
+      },
+    );
+    final recomputedVroom = result.vroomResponse;
+    if (recomputedVroom == null) return null;
+    if (!_hasDetailedRouteGeometry(
+      plan: plan,
+      vroomResponse: recomputedVroom,
+    )) {
+      return null;
+    }
+    return recomputedVroom;
   }
 
   bool _hasDetailedRouteGeometry({

@@ -219,14 +219,22 @@ class ClassicPlanDetailPage extends ConsumerWidget {
   ) async {
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    ClassicPlan resolvedPlan = targetPlan;
+    late final ClassicPlan resolvedPlan;
     try {
       resolvedPlan =
           await ref.read(classicPlanDetailProvider(targetPlan).future);
     } catch (error) {
       debugPrint(
-        '[ClassicPlanDetailPage] fallback to summary plan id=${targetPlan.id} error=$error',
+        '[ClassicPlanDetailPage] load detail failed id=${targetPlan.id} error=$error',
       );
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('当前路线不可用'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
     }
 
     final routeGeometryCount = resolvedPlan.plan.routes
@@ -239,12 +247,22 @@ class ClassicPlanDetailPage extends ConsumerWidget {
       'routeGeometryCount=$routeGeometryCount',
     );
 
-    ref.read(planQueryProvider.notifier).loadPlan(
+    final loaded = await ref.read(planQueryProvider.notifier).loadPlan(
           resolvedPlan.plan,
           draftId: 'classic:${resolvedPlan.id}',
           sourceType: 'classic',
           sourcePlanId: resolvedPlan.id,
         );
+    if (!loaded) {
+      if (!context.mounted) return;
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('当前路线不可用'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     ref.read(bottomNavIndexProvider.notifier).state = 0;
     if (!context.mounted) return;
     navigator.popUntil((r) => r.isFirst);

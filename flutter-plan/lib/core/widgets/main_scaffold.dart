@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -85,12 +86,14 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
         routes: [],
         dailyItineraries: [],
       );
-      ref.read(planQueryProvider.notifier).loadPlan(
-            plan,
-            draftId: 'shared:$planId',
-            sourceType: 'shared',
-            sourcePlanId: planId,
-          );
+      unawaited(
+        ref.read(planQueryProvider.notifier).loadPlan(
+              plan,
+              draftId: 'shared:$planId',
+              sourceType: 'shared',
+              sourcePlanId: planId,
+            ),
+      );
       ref.read(bottomNavIndexProvider.notifier).state = 0;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

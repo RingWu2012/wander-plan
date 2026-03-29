@@ -321,7 +321,9 @@ class _HomePageState extends ConsumerState<HomePage> {
       }
     }
 
-    if (placeMarkers.length >= 2) {
+    if (state.selectedPlan == null &&
+        state.phase != PlanQueryPhase.error &&
+        placeMarkers.length >= 2) {
       final points = placeMarkers
           .map((marker) => marker.coordinate)
           .toList(growable: false);
@@ -343,8 +345,12 @@ class _HomePageState extends ConsumerState<HomePage> {
     final keyedRoutes = plan.routes
         .asMap()
         .entries
-        .map((entry) =>
-            (key: _routeStableKey(entry.key, entry.value), route: entry.value))
+        .map(
+          (entry) => (
+            key: _routeStableKey(entry.key, entry.value),
+            route: entry.value,
+          ),
+        )
         .toList(growable: false);
     final routeByKey = {
       for (final entry in keyedRoutes) entry.key: entry.route,

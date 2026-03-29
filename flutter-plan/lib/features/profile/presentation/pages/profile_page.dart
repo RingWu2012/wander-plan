@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -404,14 +406,16 @@ class _PlanCard extends ConsumerWidget {
     final queryState = ref.read(planQueryProvider);
     final plan = _resolvePlan(entry, queryState);
     final vroom = _resolveVroom(entry, queryState);
-    ref.read(planQueryProvider.notifier).loadPlan(
-          plan,
-          vroomResponse: vroom,
-          editorMeta: entry.parseEditorMeta,
-          draftId: 'saved:${entry.id}',
-          sourceType: 'saved',
-          sourcePlanId: '${entry.id}',
-        );
+    unawaited(
+      ref.read(planQueryProvider.notifier).loadPlan(
+            plan,
+            vroomResponse: vroom,
+            editorMeta: entry.parseEditorMeta,
+            draftId: 'saved:${entry.id}',
+            sourceType: 'saved',
+            sourcePlanId: '${entry.id}',
+          ),
+    );
     ref.read(bottomNavIndexProvider.notifier).state = 0;
   }
 
