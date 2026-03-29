@@ -1,0 +1,759 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui';
+
+import 'package:apple_maps_flutter/apple_maps_flutter.dart' as amap;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart' as latlng;
+
+class HomeMapCoordinate {
+  const HomeMapCoordinate({
+    required this.latitude,
+    required this.longitude,
+  });
+
+  final double latitude;
+  final double longitude;
+}
+
+class HomeMapPlaceMarker {
+  const HomeMapPlaceMarker({
+    required this.index,
+    required this.name,
+    required this.coordinate,
+  });
+
+  final int index;
+  final String name;
+  final HomeMapCoordinate coordinate;
+}
+
+class HomeMapView extends StatefulWidget {
+  const HomeMapView({
+    super.key,
+    required this.places,
+    required this.routePoints,
+    required this.isFullscreen,
+    required this.usePlatformNativeMap,
+    required this.onToggleFullscreen,
+    required this.onRequestCurrentLocation,
+    this.currentLocation,
+  });
+
+  final List<HomeMapPlaceMarker> places;
+  final List<HomeMapCoordinate> routePoints;
+  final HomeMapCoordinate? currentLocation;
+  final bool isFullscreen;
+  final bool usePlatformNativeMap;
+  final VoidCallback onToggleFullscreen;
+  final Future<void> Function() onRequestCurrentLocation;
+
+  @override
+  State<HomeMapView> createState() => _HomeMapViewState();
+}
+
+class _HomeMapViewState extends State<HomeMapView> {
+  static const HomeMapCoordinate _defaultCenter = HomeMapCoordinate(
+    latitude: 30.5728,
+    longitude: 104.0668,
+  );
+  static const double _defaultZoom = 5.8;
+
+  final MapController _flutterMapController = MapController();
+
+  amap.AppleMapController? _appleMapController;
+  bool _mapReady = false;
+  String? _lastViewportSignature;
+  String? _lastApplePolylineSignature;
+
+  @override
+  void initState() {
+    super.initState();
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeMapView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final mapImplementationChanged =
+        oldWidget.usePlatformNativeMap != widget.usePlatformNativeMap;
+    final oldRoute = _buildRouteSignature(oldWidget.routePoints);
+    final nextRoute = _buildRouteSignature(widget.routePoints);
+    final oldPlaces = _buildPlaceSignature(oldWidget.places);
+    final nextPlaces = _buildPlaceSignature(widget.places);
+    final routeChanged = oldRoute != nextRoute;
+    final placesChanged = oldPlaces != nextPlaces;
+    if (mapImplementationChanged || routeChanged || placesChanged) {
+      debugPrint(
+        '[HomeMapView] didUpdateWidget platform=${defaultTargetPlatform.name} '
+        'nativeMapChanged=$mapImplementationChanged '
+        'routeChanged=$routeChanged placesChanged=$placesChanged '
+        'oldRoutePoints=${oldWidget.routePoints.length} newRoutePoints=${widget.routePoints.length} '
+        'oldPlaces=${oldWidget.places.length} newPlaces=${widget.places.length}',
+      );
+      if (widget.usePlatformNativeMap || oldWidget.usePlatformNativeMap) {
+        // Force native AppleMap recreation instead of relying on polyline diffing.
+        _appleMapController = null;
+        _mapReady = false;
+        _lastViewportSignature = null;
+      }
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_syncViewport());
+    });
+  }
+
+  @override
+  void dispose() {
+    _flutterMapController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final body = widget.usePlatformNativeMap
+        ? _buildAppleMap()
+        : _buildFlutterMap(context);
+
+    return Stack(
+      children: [
+        Positioned.fill(child: body),
+        Positioned.fill(
+          child: IgnorePointer(child: _MapAtmosphereOverlay(isDark: isDark)),
+        ),
+        if (widget.usePlatformNativeMap)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                color: isDark
+                    ? const Color(0xFF08131D).withValues(alpha: 0.34)
+                    : Colors.transparent,
+              ),
+            ),
+          ),
+        if (!widget.usePlatformNativeMap && isDark)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xFF07131F).withValues(alpha: 0.10),
+                ),
+              ),
+            ),
+          ),
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              duration: const Duration(milliseconds: 220),
+              opacity: isDark ? 1 : 0,
+              child: const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: RadialGradient(
+                    center: Alignment.topCenter,
+                    radius: 1.2,
+                    colors: [Color(0x00000000), Color(0x33000000)],
+                    stops: [0.58, 1],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          top: MediaQuery.of(context).padding.top + 12,
+          right: 12,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _MapIconButton(
+                icon: widget.isFullscreen
+                    ? Icons.fullscreen_exit
+                    : Icons.fullscreen,
+                tooltip: widget.isFullscreen ? '退出全屏' : '全屏',
+                onTap: widget.onToggleFullscreen,
+              ),
+              const SizedBox(height: 10),
+              _MapIconButton(
+                icon: Icons.my_location,
+                tooltip: '回到当前位置',
+                onTap: _handleLocationButtonPressed,
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFlutterMap(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final routePoints = _toFlutterPoints(widget.routePoints);
+    final placeMarkers = widget.places;
+    final current = widget.currentLocation;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0B1622) : const Color(0xFFDDEAF8),
+      ),
+      child: FlutterMap(
+        mapController: _flutterMapController,
+        options: MapOptions(
+          initialCenter: _toFlutterPoint(_defaultCenter),
+          initialZoom: _defaultZoom,
+          interactionOptions: const InteractionOptions(
+            flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+          ),
+          onMapReady: () {
+            _mapReady = true;
+            _lastViewportSignature = null;
+            unawaited(_syncViewport());
+          },
+        ),
+        children: [
+          TileLayer(
+            urlTemplate: isDark
+                ? 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+                : 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+            subdomains: isDark ? const ['a', 'b', 'c', 'd'] : const [],
+            userAgentPackageName: 'cn.wym.wanderplan',
+          ),
+          if (routePoints.length >= 2)
+            PolylineLayer(
+              polylines: [
+                Polyline(
+                  points: routePoints,
+                  strokeWidth: 6,
+                  color: const Color(0xFF2D7CF6),
+                  borderStrokeWidth: 3,
+                  borderColor: isDark
+                      ? const Color(0xFF0E1B29).withValues(alpha: 0.92)
+                      : Colors.white.withValues(alpha: 0.9),
+                ),
+              ],
+            ),
+          if (current != null)
+            MarkerLayer(
+              markers: [
+                Marker(
+                  point: _toFlutterPoint(current),
+                  width: 26,
+                  height: 26,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2B7FFF),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF08131D) : Colors.white,
+                        width: 4,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color:
+                              const Color(0xFF2D7CF6).withValues(alpha: 0.32),
+                          blurRadius: 12,
+                          spreadRadius: 2,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          if (placeMarkers.isNotEmpty)
+            MarkerLayer(
+              markers: [
+                for (final marker in placeMarkers)
+                  Marker(
+                    point: _toFlutterPoint(marker.coordinate),
+                    width: 120,
+                    height: 96,
+                    alignment: Alignment.topCenter,
+                    child: _FlutterPlaceMarker(marker: marker),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAppleMap() {
+    final mapKey = _buildAppleMapRebuildKey();
+    _logApplePolylineBuild();
+    return amap.AppleMap(
+      key: ValueKey<String>(mapKey),
+      initialCameraPosition: amap.CameraPosition(
+        target: _toApplePoint(_defaultCenter),
+        zoom: _defaultZoom,
+      ),
+      onMapCreated: (controller) {
+        _appleMapController = controller;
+        _mapReady = true;
+        _lastViewportSignature = null;
+        unawaited(_syncViewport());
+      },
+      mapType: amap.MapType.standard,
+      compassEnabled: false,
+      rotateGesturesEnabled: false,
+      scrollGesturesEnabled: true,
+      zoomGesturesEnabled: true,
+      pitchGesturesEnabled: false,
+      myLocationEnabled: true,
+      myLocationButtonEnabled: false,
+      annotations: _buildAppleAnnotations(),
+      polylines: _buildApplePolylines(),
+    );
+  }
+
+  Set<amap.Annotation> _buildAppleAnnotations() {
+    return {
+      for (final marker in widget.places)
+        amap.Annotation(
+          annotationId: amap.AnnotationId('place_${marker.index}'),
+          position: _toApplePoint(marker.coordinate),
+          icon: amap.BitmapDescriptor.markerAnnotationWithHue(
+            amap.BitmapDescriptor.hueBlue,
+          ),
+          infoWindow: amap.InfoWindow(
+            title: marker.name,
+            snippet: '第 ${marker.index} 站',
+          ),
+        ),
+    };
+  }
+
+  Set<amap.Polyline> _buildApplePolylines() {
+    if (widget.routePoints.length < 2) return const <amap.Polyline>{};
+    return {
+      amap.Polyline(
+        polylineId: amap.PolylineId(_buildApplePolylineId()),
+        color: const Color(0xFF2D7CF6),
+        width: 6,
+        points: [
+          for (final point in widget.routePoints) _toApplePoint(point),
+        ],
+      ),
+    };
+  }
+
+  void _logApplePolylineBuild() {
+    if (!widget.usePlatformNativeMap) return;
+    final signature = _buildRouteSignature(widget.routePoints);
+    if (_lastApplePolylineSignature == signature) return;
+    _lastApplePolylineSignature = signature;
+    final first = widget.routePoints.isEmpty ? null : widget.routePoints.first;
+    final last = widget.routePoints.isEmpty ? null : widget.routePoints.last;
+    debugPrint(
+      '[HomeMapView] AppleMap polylines rebuild '
+      'points=${widget.routePoints.length} '
+      'first=${first == null ? "none" : "${first.latitude.toStringAsFixed(5)},${first.longitude.toStringAsFixed(5)}"} '
+      'last=${last == null ? "none" : "${last.latitude.toStringAsFixed(5)},${last.longitude.toStringAsFixed(5)}"}',
+    );
+  }
+
+  Future<void> _handleLocationButtonPressed() async {
+    await widget.onRequestCurrentLocation();
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_centerOnCurrentLocation());
+    });
+  }
+
+  Future<void> _centerOnCurrentLocation() async {
+    final current = widget.currentLocation;
+    if (current == null) return;
+
+    if (widget.usePlatformNativeMap) {
+      final controller = _appleMapController;
+      if (controller == null) return;
+      await controller.moveCamera(
+        amap.CameraUpdate.newLatLngZoom(
+          _toApplePoint(current),
+          12.5,
+        ),
+      );
+      return;
+    }
+
+    _flutterMapController.move(_toFlutterPoint(current), 12.5);
+  }
+
+  Future<void> _syncViewport() async {
+    if (!_mapReady || !mounted) return;
+
+    final signature = _buildViewportSignature();
+    if (_lastViewportSignature == signature) return;
+    _lastViewportSignature = signature;
+
+    final focusPoints = <HomeMapCoordinate>[
+      ...widget.routePoints,
+      ...widget.places.map((marker) => marker.coordinate),
+    ];
+
+    if (widget.usePlatformNativeMap) {
+      final controller = _appleMapController;
+      if (controller == null) return;
+
+      if (focusPoints.isEmpty) {
+        if (widget.currentLocation != null) {
+          await controller.moveCamera(
+            amap.CameraUpdate.newLatLngZoom(
+              _toApplePoint(widget.currentLocation!),
+              11.5,
+            ),
+          );
+        }
+        return;
+      }
+
+      if (focusPoints.length == 1) {
+        await controller.moveCamera(
+          amap.CameraUpdate.newLatLngZoom(
+            _toApplePoint(focusPoints.first),
+            11.5,
+          ),
+        );
+        return;
+      }
+
+      await controller.moveCamera(
+        amap.CameraUpdate.newLatLngBounds(
+          _toAppleBounds(focusPoints),
+          widget.isFullscreen ? 44 : 120,
+        ),
+      );
+      return;
+    }
+
+    if (focusPoints.isEmpty) {
+      if (widget.currentLocation != null) {
+        _flutterMapController.move(
+          _toFlutterPoint(widget.currentLocation!),
+          11.5,
+        );
+      }
+      return;
+    }
+
+    if (focusPoints.length == 1) {
+      _flutterMapController.move(_toFlutterPoint(focusPoints.first), 11.5);
+      return;
+    }
+
+    _flutterMapController.fitCamera(
+      CameraFit.coordinates(
+        coordinates: [
+          for (final point in focusPoints) _toFlutterPoint(point),
+        ],
+        padding: EdgeInsets.fromLTRB(
+          44,
+          44,
+          44,
+          widget.isFullscreen ? 44 : 320,
+        ),
+        maxZoom: 12.5,
+      ),
+    );
+  }
+
+  String _buildViewportSignature() {
+    final routeSeed = widget.routePoints
+        .map(
+          (point) =>
+              '${point.latitude.toStringAsFixed(5)},${point.longitude.toStringAsFixed(5)}',
+        )
+        .join('|');
+    final markerSeed = widget.places
+        .map(
+          (marker) =>
+              '${marker.index}:${marker.name}:${marker.coordinate.latitude.toStringAsFixed(5)},'
+              '${marker.coordinate.longitude.toStringAsFixed(5)}',
+        )
+        .join('|');
+    final currentSeed = widget.currentLocation == null
+        ? 'none'
+        : '${widget.currentLocation!.latitude.toStringAsFixed(5)},'
+            '${widget.currentLocation!.longitude.toStringAsFixed(5)}';
+    return '$routeSeed::$markerSeed::$currentSeed::${widget.isFullscreen ? 1 : 0}';
+  }
+
+  String _buildRouteSignature(List<HomeMapCoordinate> points) {
+    return points
+        .map(
+          (point) =>
+              '${point.latitude.toStringAsFixed(5)},${point.longitude.toStringAsFixed(5)}',
+        )
+        .join('|');
+  }
+
+  String _buildPlaceSignature(List<HomeMapPlaceMarker> places) {
+    return places
+        .map(
+          (marker) =>
+              '${marker.index}:${marker.name}:${marker.coordinate.latitude.toStringAsFixed(5)},'
+              '${marker.coordinate.longitude.toStringAsFixed(5)}',
+        )
+        .join('|');
+  }
+
+  String _buildAppleMapRebuildKey() {
+    final route = _buildRouteSignature(widget.routePoints);
+    final places = _buildPlaceSignature(widget.places);
+    return 'ios_home_apple_map_'
+        '${widget.routePoints.length}_'
+        '${widget.places.length}_'
+        '${_stableFingerprint('$route::$places')}';
+  }
+
+  String _buildApplePolylineId() {
+    final route = _buildRouteSignature(widget.routePoints);
+    return 'route_${widget.routePoints.length}_${_stableFingerprint(route)}';
+  }
+
+  String _stableFingerprint(String input) {
+    var hash = 2166136261;
+    for (final codeUnit in input.codeUnits) {
+      hash ^= codeUnit;
+      hash = (hash * 16777619) & 0x7fffffff;
+    }
+    return hash.toRadixString(16);
+  }
+
+  amap.LatLngBounds _toAppleBounds(List<HomeMapCoordinate> points) {
+    double minLat = points.first.latitude;
+    double maxLat = points.first.latitude;
+    double minLng = points.first.longitude;
+    double maxLng = points.first.longitude;
+
+    for (final point in points.skip(1)) {
+      if (point.latitude < minLat) minLat = point.latitude;
+      if (point.latitude > maxLat) maxLat = point.latitude;
+      if (point.longitude < minLng) minLng = point.longitude;
+      if (point.longitude > maxLng) maxLng = point.longitude;
+    }
+
+    return amap.LatLngBounds(
+      southwest: amap.LatLng(minLat, minLng),
+      northeast: amap.LatLng(maxLat, maxLng),
+    );
+  }
+
+  latlng.LatLng _toFlutterPoint(HomeMapCoordinate point) {
+    return latlng.LatLng(point.latitude, point.longitude);
+  }
+
+  List<latlng.LatLng> _toFlutterPoints(List<HomeMapCoordinate> points) {
+    return points.map(_toFlutterPoint).toList(growable: false);
+  }
+
+  amap.LatLng _toApplePoint(HomeMapCoordinate point) {
+    return amap.LatLng(point.latitude, point.longitude);
+  }
+}
+
+class _MapIconButton extends StatelessWidget {
+  const _MapIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final buttonColor = isDark
+        ? const Color(0xFF112231).withValues(alpha: 0.82)
+        : Colors.white.withValues(alpha: 0.78);
+    final borderColor = isDark
+        ? const Color(0xFF2D465B).withValues(alpha: 0.9)
+        : Colors.white.withValues(alpha: 0.76);
+    final shadowColor = isDark
+        ? Colors.black.withValues(alpha: 0.28)
+        : const Color(0xFF49617A).withValues(alpha: 0.16);
+    final iconColor =
+        isDark ? const Color(0xFFF2F7FC) : const Color(0xFF16314B);
+    return Tooltip(
+      message: tooltip,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(18),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          child: Material(
+            color: buttonColor,
+            child: InkWell(
+              onTap: onTap,
+              child: Container(
+                width: 46,
+                height: 46,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: borderColor),
+                  boxShadow: [
+                    BoxShadow(
+                      color: shadowColor,
+                      blurRadius: 18,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Icon(icon, size: 21, color: iconColor),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FlutterPlaceMarker extends StatelessWidget {
+  const _FlutterPlaceMarker({required this.marker});
+
+  final HomeMapPlaceMarker marker;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final bubbleColor = isDark
+        ? const Color(0xFF162838).withValues(alpha: 0.96)
+        : Colors.white.withValues(alpha: 0.96);
+    final bubbleBorder = isDark
+        ? const Color(0xFF304A60).withValues(alpha: 0.96)
+        : Colors.white.withValues(alpha: 0.95);
+    final bubbleShadow = isDark
+        ? Colors.black.withValues(alpha: 0.26)
+        : const Color(0xFF4A657F).withValues(alpha: 0.14);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          constraints: const BoxConstraints(maxWidth: 114),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: bubbleColor,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: bubbleBorder),
+            boxShadow: [
+              BoxShadow(
+                color: bubbleShadow,
+                blurRadius: 14,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Text(
+            marker.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: theme.textTheme.labelSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(height: 4),
+        SizedBox(
+          width: 42,
+          height: 46,
+          child: Stack(
+            alignment: Alignment.topCenter,
+            children: [
+              Positioned(
+                bottom: 1,
+                child: Transform.rotate(
+                  angle: math.pi / 4,
+                  child: Container(
+                    width: 16,
+                    height: 16,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF2E7CF6),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: isDark ? const Color(0xFF0A1420) : Colors.white,
+                        width: 2,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Container(
+                width: 36,
+                height: 36,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF66B8FF), Color(0xFF2E7CF6)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: isDark ? const Color(0xFF08131D) : Colors.white,
+                    width: 3,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF2E7CF6).withValues(alpha: 0.28),
+                      blurRadius: 14,
+                      offset: const Offset(0, 7),
+                    ),
+                  ],
+                ),
+                child: Text(
+                  '${marker.index}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _MapAtmosphereOverlay extends StatelessWidget {
+  const _MapAtmosphereOverlay({required this.isDark});
+
+  final bool isDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final topGlow = isDark
+        ? const Color(0xFF08121D).withValues(alpha: 0.18)
+        : Colors.white.withValues(alpha: 0.18);
+    final midGlow = isDark
+        ? const Color(0xFF0A1724).withValues(alpha: 0.08)
+        : Colors.white.withValues(alpha: 0.08);
+    final bottomGlow = isDark
+        ? const Color(0xFF08131D).withValues(alpha: 0.54)
+        : Colors.white.withValues(alpha: 0.32);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            topGlow,
+            Colors.transparent,
+            midGlow,
+            bottomGlow,
+          ],
+          stops: const [0, 0.24, 0.62, 1],
+        ),
+      ),
+    );
+  }
+}

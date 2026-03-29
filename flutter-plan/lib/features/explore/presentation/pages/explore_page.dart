@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../../plan/domain/models/classic_plan.dart';
 import '../providers/classic_plan_provider.dart';
 import 'classic_plan_detail_page.dart';
@@ -20,12 +21,18 @@ int _planDays(ClassicPlan plan) {
 bool _matchFilter(ClassicPlan plan, int filterIdx) {
   final days = _planDays(plan);
   switch (filterIdx) {
-    case 0:  return true;
-    case 1:  return days == 1;
-    case 2:  return days >= 2 && days <= 3;
-    case 3:  return days >= 4 && days <= 7;
-    case 4:  return days > 7;
-    default: return true;
+    case 0:
+      return true;
+    case 1:
+      return days == 1;
+    case 2:
+      return days >= 2 && days <= 3;
+    case 3:
+      return days >= 4 && days <= 7;
+    case 4:
+      return days > 7;
+    default:
+      return true;
   }
 }
 
@@ -84,8 +91,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
     return Scaffold(
       body: RefreshIndicator(
-        onRefresh: () =>
-            ref.read(classicPlanListProvider.notifier).refresh(),
+        onRefresh: () => ref.read(classicPlanListProvider.notifier).refresh(),
         child: CustomScrollView(
           controller: _scrollCtrl,
           slivers: [
@@ -94,7 +100,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
               floating: true,
               snap: true,
               centerTitle: false,
-              title: const Text('探索',
+              title: const Text('发现',
                   style: TextStyle(fontWeight: FontWeight.bold)),
               bottom: PreferredSize(
                 preferredSize: const Size.fromHeight(52),
@@ -112,8 +118,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                       onChanged: (v) => setState(() => _searchQuery = v),
                       decoration: InputDecoration(
                         hintText: '搜索目的地、路线名',
-                        prefixIcon:
-                            const Icon(Icons.search, size: 20),
+                        prefixIcon: const Icon(Icons.search, size: 20),
                         suffixIcon: _searchQuery.isNotEmpty
                             ? IconButton(
                                 icon: const Icon(Icons.clear, size: 18),
@@ -149,13 +154,11 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                       child: FilterChip(
                         label: Text(_filterLabels[i]),
                         selected: active,
-                        onSelected: (_) =>
-                            setState(() => _filterIndex = i),
+                        onSelected: (_) => setState(() => _filterIndex = i),
                         showCheckmark: false,
                         labelStyle: TextStyle(
-                          fontWeight: active
-                              ? FontWeight.bold
-                              : FontWeight.normal,
+                          fontWeight:
+                              active ? FontWeight.bold : FontWeight.normal,
                           fontSize: 13,
                         ),
                       ),
@@ -168,7 +171,8 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
             // ── 结果数量 or 错误提示 ─────────────────────────
             if (listState.errorMessage != null)
               SliverToBoxAdapter(
-                child: _ErrorBanner(message: listState.errorMessage!,
+                child: _ErrorBanner(
+                    message: listState.errorMessage!,
                     onRetry: () => ref
                         .read(classicPlanListProvider.notifier)
                         .loadFirstPage()),
@@ -178,12 +182,9 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Text(
-                    listState.isLoading
-                        ? '加载中…'
-                        : '${plans.length} 条精选路线',
+                    listState.isLoading ? '加载中…' : '${plans.length} 条精选路线',
                     style: TextStyle(
-                        fontSize: 12,
-                        color: theme.colorScheme.outline),
+                        fontSize: 12, color: theme.colorScheme.outline),
                   ),
                 ),
               ),
@@ -209,8 +210,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                       const SizedBox(height: 12),
                       Text(
                         listState.isEmpty ? '暂无路线，下拉刷新试试' : '暂无匹配路线',
-                        style:
-                            TextStyle(color: theme.colorScheme.outline),
+                        style: TextStyle(color: theme.colorScheme.outline),
                       ),
                     ],
                   ),
@@ -222,16 +222,14 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 sliver: SliverGrid(
-                  gridDelegate:
-                      const SliverGridDelegateWithFixedCrossAxisCount(
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 2,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
                     childAspectRatio: 0.72,
                   ),
                   delegate: SliverChildBuilderDelegate(
-                    (context, index) =>
-                        _PlanGridCard(plan: plans[index]),
+                    (context, index) => _PlanGridCard(plan: plans[index]),
                     childCount: plans.length,
                   ),
                 ),
@@ -254,8 +252,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                   child: Center(
                     child: Text('已显示全部',
                         style: TextStyle(
-                            fontSize: 12,
-                            color: theme.colorScheme.outline)),
+                            fontSize: 12, color: theme.colorScheme.outline)),
                   ),
                 ),
               ),
@@ -283,6 +280,10 @@ class _PlanGridCard extends StatelessWidget {
     final theme = Theme.of(context);
     final gradients = planGradientColors(plan.id);
     final emoji = planEmoji(plan.id);
+    final coverUrl = resolveClassicPlanCoverUrl(
+      plan.coverImage,
+      fallback: plan.plan.coverImage,
+    );
     final days = _planDays(plan);
     final places =
         plan.plan.locations.where((l) => !l.isDeleted).take(4).toList();
@@ -290,8 +291,7 @@ class _PlanGridCard extends StatelessWidget {
     return Card(
       clipBehavior: Clip.antiAlias,
       elevation: 2,
-      shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       child: InkWell(
         onTap: () => Navigator.of(context).push(MaterialPageRoute(
           builder: (_) => ClassicPlanDetailPage(plan: plan),
@@ -301,42 +301,59 @@ class _PlanGridCard extends StatelessWidget {
           children: [
             // 封面
             Expanded(
-              child: Container(
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: gradients,
-                  ),
-                ),
-                child: Stack(
-                  children: [
-                    Center(
-                      child: Text(emoji,
-                          style: const TextStyle(fontSize: 44)),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (coverUrl != null)
+                    CachedNetworkImage(
+                      imageUrl: coverUrl,
+                      fit: BoxFit.cover,
+                      placeholder: (_, __) => _PlanCoverFallback(
+                        gradients: gradients,
+                        emoji: emoji,
+                      ),
+                      errorWidget: (_, __, ___) => _PlanCoverFallback(
+                        gradients: gradients,
+                        emoji: emoji,
+                      ),
+                    )
+                  else
+                    _PlanCoverFallback(
+                      gradients: gradients,
+                      emoji: emoji,
                     ),
-                    Positioned(
-                      top: 8,
-                      right: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.black38,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$days天',
-                          style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold),
-                        ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x22000000),
+                          Color(0x66000000),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.black38,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        '$days天',
+                        style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
 
@@ -361,8 +378,7 @@ class _PlanGridCard extends StatelessWidget {
                       return Text(
                         '· ${l.name}',
                         style: TextStyle(
-                            fontSize: 10,
-                            color: theme.colorScheme.outline),
+                            fontSize: 10, color: theme.colorScheme.outline),
                       );
                     }).toList(),
                   ),
@@ -370,22 +386,18 @@ class _PlanGridCard extends StatelessWidget {
                   Row(
                     children: [
                       Icon(Icons.remove_red_eye_outlined,
-                          size: 12,
-                          color: theme.colorScheme.outline),
+                          size: 12, color: theme.colorScheme.outline),
                       const SizedBox(width: 3),
                       Text(formatCount(plan.viewCount),
                           style: TextStyle(
-                              fontSize: 10,
-                              color: theme.colorScheme.outline)),
+                              fontSize: 10, color: theme.colorScheme.outline)),
                       const SizedBox(width: 10),
                       Icon(Icons.favorite_border,
-                          size: 12,
-                          color: theme.colorScheme.outline),
+                          size: 12, color: theme.colorScheme.outline),
                       const SizedBox(width: 3),
                       Text(formatCount(plan.likeCount),
                           style: TextStyle(
-                              fontSize: 10,
-                              color: theme.colorScheme.outline)),
+                              fontSize: 10, color: theme.colorScheme.outline)),
                     ],
                   ),
                 ],
@@ -393,6 +405,32 @@ class _PlanGridCard extends StatelessWidget {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _PlanCoverFallback extends StatelessWidget {
+  const _PlanCoverFallback({
+    required this.gradients,
+    required this.emoji,
+  });
+
+  final List<Color> gradients;
+  final String emoji;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradients,
+        ),
+      ),
+      child: Center(
+        child: Text(emoji, style: const TextStyle(fontSize: 44)),
       ),
     );
   }
@@ -419,13 +457,11 @@ class _ErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Icon(Icons.info_outline,
-              color: Colors.red.shade400, size: 18),
+          Icon(Icons.info_outline, color: Colors.red.shade400, size: 18),
           const SizedBox(width: 8),
           Expanded(
             child: Text(message,
-                style: TextStyle(
-                    color: Colors.red.shade700, fontSize: 13)),
+                style: TextStyle(color: Colors.red.shade700, fontSize: 13)),
           ),
           TextButton(
             onPressed: onRetry,

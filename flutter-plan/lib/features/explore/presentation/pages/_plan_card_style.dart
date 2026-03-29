@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_plan/core/config/app_env.dart';
 
 // ─────────────────────────────────────────────────────────────
 // 确定性渐变色 & Emoji（由计划 ID hash 映射，保证每次一致）
@@ -18,8 +19,22 @@ const _kGradients = [
 ];
 
 const _kEmojis = [
-  '🗼', '🌆', '🏯', '🐼', '🏔️', '🌊', '🌸', '🍃',
-  '🏖️', '🌺', '🎭', '🗻', '🏕️', '🌴', '🎪', '🌅',
+  '🗼',
+  '🌆',
+  '🏯',
+  '🐼',
+  '🏔️',
+  '🌊',
+  '🌸',
+  '🍃',
+  '🏖️',
+  '🌺',
+  '🎭',
+  '🗻',
+  '🏕️',
+  '🌴',
+  '🎪',
+  '🌅',
 ];
 
 List<Color> planGradientColors(String id) {
@@ -36,4 +51,84 @@ String formatCount(int n) {
   if (n >= 10000) return '${(n / 10000).toStringAsFixed(1)}万';
   if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}k';
   return n.toString();
+}
+
+String? resolveClassicPlanCoverUrl(String? coverImage, {String? fallback}) {
+  final raw = _firstNonBlank(coverImage, fallback);
+  if (raw == null) {
+    return null;
+  }
+
+  final apiBaseUri = Uri.tryParse(AppEnv.apiBaseUrl);
+  if (apiBaseUri == null || !apiBaseUri.hasScheme || !apiBaseUri.hasAuthority) {
+    return raw;
+  }
+
+  if (raw.startsWith('//')) {
+    return '${apiBaseUri.scheme}:$raw';
+  }
+
+  if (raw.startsWith('/')) {
+    return apiBaseUri.resolve(raw).toString();
+  }
+
+  final sourceUri = Uri.tryParse(raw);
+  if (sourceUri == null) {
+    return apiBaseUri.resolve(raw).toString();
+  }
+
+  if (!sourceUri.hasScheme || !sourceUri.hasAuthority) {
+    return apiBaseUri.resolveUri(sourceUri).toString();
+  }
+
+  if (!_shouldRebaseToApiHost(sourceUri, apiBaseUri)) {
+    return raw;
+  }
+
+  return Uri(
+    scheme: apiBaseUri.scheme,
+    host: apiBaseUri.host,
+    port: sourceUri.hasPort
+        ? sourceUri.port
+        : apiBaseUri.hasPort
+        ? apiBaseUri.port
+        : null,
+    path: sourceUri.path,
+    query: sourceUri.hasQuery ? sourceUri.query : null,
+    fragment: sourceUri.hasFragment ? sourceUri.fragment : null,
+  ).toString();
+}
+
+bool _shouldRebaseToApiHost(Uri sourceUri, Uri apiBaseUri) {
+  final sourceHost = sourceUri.host.toLowerCase();
+  final apiHost = apiBaseUri.host.toLowerCase();
+  if (sourceHost == apiHost) {
+    return false;
+  }
+  return _isLocalLikeHost(sourceHost);
+}
+
+bool _isLocalLikeHost(String host) {
+  if (host.isEmpty) return false;
+  if (host == 'localhost' || host == '0.0.0.0') return true;
+  if (host.startsWith('127.')) return true;
+  if (host.startsWith('10.')) return true;
+  if (host.startsWith('192.168.')) return true;
+
+  final parts = host.split('.');
+  if (parts.length != 4) return false;
+  final first = int.tryParse(parts[0]);
+  final second = int.tryParse(parts[1]);
+  if (first == null || second == null) return false;
+  return first == 172 && second >= 16 && second <= 31;
+}
+
+String? _firstNonBlank(String? primary, String? fallback) {
+  if (primary != null && primary.trim().isNotEmpty) {
+    return primary.trim();
+  }
+  if (fallback != null && fallback.trim().isNotEmpty) {
+    return fallback.trim();
+  }
+  return null;
 }

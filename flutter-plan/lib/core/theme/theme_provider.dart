@@ -1,12 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 应用主题模式枚举
 enum AppThemeMode {
-  light,   // 始终明亮
-  dark,    // 始终暗黑
-  system,  // 跟随系统
+  light, // 始终明亮
+  dark, // 始终暗黑
+  system, // 跟随系统
 }
 
 extension AppThemeModeX on AppThemeMode {
@@ -32,6 +34,19 @@ extension AppThemeModeX on AppThemeMode {
 
 // ── SharedPreferences 持久化 key ─────────────────────────────
 const _kThemePrefKey = 'app_theme_mode';
+const _kPlatformThemeChannel = MethodChannel('wander_plan/theme');
+
+Future<void> syncPlatformThemeMode(AppThemeMode mode) async {
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) return;
+  try {
+    await _kPlatformThemeChannel.invokeMethod<void>(
+      'setAppThemeMode',
+      <String, String>{'mode': mode.name},
+    );
+  } catch (_) {
+    // iOS 之外或原生通道尚未就绪时忽略，避免影响主题切换。
+  }
+}
 
 // ── Provider ─────────────────────────────────────────────────
 
@@ -59,7 +74,7 @@ class AppThemeModeNotifier extends StateNotifier<AppThemeMode> {
 
   /// 循环切换 light → dark → system → light
   Future<void> cycleMode() async {
-    final values = AppThemeMode.values;
+    const values = AppThemeMode.values;
     final nextIndex = (values.indexOf(state) + 1) % values.length;
     await setMode(values[nextIndex]);
   }

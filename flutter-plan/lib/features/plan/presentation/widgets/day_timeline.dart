@@ -83,9 +83,8 @@ class DayTimeline extends StatelessWidget {
                         '第${i + 1}天',
                         style: TextStyle(
                           fontSize: 13,
-                          fontWeight: isSelected
-                              ? FontWeight.w600
-                              : FontWeight.normal,
+                          fontWeight:
+                              isSelected ? FontWeight.w600 : FontWeight.normal,
                           color: isSelected
                               ? Colors.white
                               : (isDark ? Colors.white70 : Colors.black87),
@@ -189,9 +188,8 @@ class _DayLocationList extends StatelessWidget {
   /// Approximate travel time to the i-th stop (in minutes).
   int? _getTravelMinutes(int index, VroomRoute? route) {
     if (route == null || index == 0) return null;
-    final jobSteps = route.steps
-        .where((s) => s.type == VroomStepType.job)
-        .toList();
+    final jobSteps =
+        route.steps.where((s) => s.type == VroomStepType.job).toList();
     if (index >= jobSteps.length) return null;
     final prev = jobSteps[index - 1];
     final curr = jobSteps[index];
@@ -229,11 +227,11 @@ class _LocationTile extends StatelessWidget {
             padding: const EdgeInsets.only(left: 19),
             child: Row(
               children: [
-                Container(width: 2, height: 20, color: dayColor.withOpacity(0.4)),
+                Container(
+                    width: 2, height: 20, color: dayColor.withOpacity(0.4)),
                 const SizedBox(width: 12),
                 Icon(Icons.directions_car_outlined,
-                    size: 12,
-                    color: isDark ? Colors.white38 : Colors.black38),
+                    size: 12, color: isDark ? Colors.white38 : Colors.black38),
                 const SizedBox(width: 4),
                 Text(
                   '$travelMinutes 分钟',
@@ -271,7 +269,7 @@ class _LocationTile extends StatelessWidget {
             ),
             const SizedBox(width: 12),
 
-            // Location name + coordinates
+            // Location name
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -285,14 +283,6 @@ class _LocationTile extends StatelessWidget {
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                  ),
-                  Text(
-                    '${location.latitude.toStringAsFixed(4)}, '
-                    '${location.longitude.toStringAsFixed(4)}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: isDark ? Colors.white38 : Colors.black45,
-                    ),
                   ),
                 ],
               ),

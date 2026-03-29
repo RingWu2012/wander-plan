@@ -145,6 +145,7 @@ class PlanRepository {
       locations: locations,
       routes: [],
       dailyItineraries: dailyItineraries,
+      overviewGeometry: vroom.overviewGeometry,
     );
 
     return RouteQueryResult(plans: [plan], vroomResponse: vroom);
@@ -159,9 +160,10 @@ class PlanRepository {
     Map<String, dynamic>? editorMeta,
     bool syncToPocketBase = true,
   }) async {
+    final planForStorage = _sanitizePlanForStorage(plan);
     final now = DateTime.now();
     final locationsJson = jsonEncode(
-      plan.locations
+      planForStorage.locations
           .map(
             (l) => {
               'id': l.id,
@@ -179,7 +181,7 @@ class PlanRepository {
       if (editorMeta != null) 'editorMeta': editorMeta,
     });
     final dailyItinerariesJson = jsonEncode(
-      plan.dailyItineraries.map((d) => d.toJson()).toList(),
+      planForStorage.dailyItineraries.map((d) => d.toJson()).toList(),
     );
 
     late int savedPlanId;
@@ -187,13 +189,13 @@ class PlanRepository {
       // 写入 UserPlan
       savedPlanId = await isar.userPlans.put(
         UserPlan()
-          ..title = plan.title
-          ..userId = plan.userId
+          ..title = planForStorage.title
+          ..userId = planForStorage.userId
           ..queryKeyword = queryKeyword
           ..locationsJson = locationsJson
           ..routesJson = routesJson
           ..dailyItinerariesJson = dailyItinerariesJson
-          ..travelMode = plan.travelMode
+          ..travelMode = planForStorage.travelMode
           ..createdAt = now
           ..updatedAt = now,
       );
@@ -201,16 +203,16 @@ class PlanRepository {
       // 写入 IsarTravelPlan 缓存
       await isar.isarTravelPlans.put(
         IsarTravelPlan()
-          ..remoteId = plan.id
-          ..title = plan.title
+          ..remoteId = planForStorage.id
+          ..title = planForStorage.title
           ..keyword = queryKeyword
-          ..placeNames = plan.locations.map((l) => l.name).toList()
-          ..planJson = jsonEncode(_travelPlanToJson(plan))
+          ..placeNames = planForStorage.locations.map((l) => l.name).toList()
+          ..planJson = jsonEncode(_travelPlanToJson(planForStorage))
           ..cachedAt = DateTime.now(),
       );
 
       // 写入 GeoInfo
-      for (final loc in plan.locations) {
+      for (final loc in planForStorage.locations) {
         await isar.geoInfos.put(
           GeoInfo()
             ..placeName = loc.name
@@ -566,7 +568,40 @@ class PlanRepository {
           )
           .toList(),
       'dailyItineraries': plan.dailyItineraries.map((d) => d.toJson()).toList(),
+      'overviewGeometry': plan.overviewGeometry,
+      'routes': plan.routes.map((r) => r.toJson()).toList(),
     };
+  }
+
+  TravelPlan _sanitizePlanForStorage(TravelPlan plan) {
+    final activeLocations = plan.locations
+        .where((location) => !location.isDeleted)
+        .toList(growable: false);
+    final activeIds = activeLocations.map((location) => location.id).toSet();
+    final daily = plan.dailyItineraries
+        .map((itinerary) {
+          final locationIds = itinerary.locationIds
+              .where(activeIds.contains)
+              .toList(growable: false);
+          final routeIds =
+              itinerary.routeIds.where((id) => id.trim().isNotEmpty).toList();
+          return itinerary.copyWith(
+            locationIds: locationIds,
+            routeIds: routeIds,
+          );
+        })
+        .where((itinerary) => itinerary.locationIds.isNotEmpty)
+        .toList(growable: false);
+    final routes = plan.routes
+        .where((route) =>
+            activeIds.contains(route.fromLocationId) &&
+            activeIds.contains(route.toLocationId))
+        .toList(growable: false);
+    return plan.copyWith(
+      locations: activeLocations,
+      routes: routes,
+      dailyItineraries: daily,
+    );
   }
 }
 

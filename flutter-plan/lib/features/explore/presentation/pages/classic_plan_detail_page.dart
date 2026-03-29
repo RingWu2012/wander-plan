@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import '../../../../core/widgets/main_scaffold.dart';
 import '../../../plan/domain/models/classic_plan.dart';
 import '../../../plan/domain/models/travel_plan.dart';
@@ -20,6 +21,16 @@ class ClassicPlanDetailPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final gradients = planGradientColors(displayPlan.id);
     final emoji = planEmoji(displayPlan.id);
+    final coverUrl = resolveClassicPlanCoverUrl(
+      displayPlan.coverImage,
+      fallback: displayPlan.plan.coverImage,
+    );
+    final galleryImages = _buildGalleryImages(displayPlan.plan);
+    final previewImages = _buildPreviewImages(
+      coverUrl: coverUrl,
+      coverTitle: displayPlan.title,
+      galleryImages: galleryImages,
+    );
     final bottomPad = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
@@ -41,17 +52,49 @@ class ClassicPlanDetailPage extends ConsumerWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: gradients,
+              background: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (coverUrl != null)
+                    GestureDetector(
+                      onTap: previewImages.isEmpty
+                          ? null
+                          : () => _openImagePreview(
+                                context,
+                                images: previewImages,
+                                initialIndex: 0,
+                              ),
+                      child: CachedNetworkImage(
+                        imageUrl: coverUrl,
+                        fit: BoxFit.cover,
+                        placeholder: (_, __) => _DetailCoverFallback(
+                          gradients: gradients,
+                          emoji: emoji,
+                        ),
+                        errorWidget: (_, __, ___) => _DetailCoverFallback(
+                          gradients: gradients,
+                          emoji: emoji,
+                        ),
+                      ),
+                    )
+                  else
+                    _DetailCoverFallback(
+                      gradients: gradients,
+                      emoji: emoji,
+                    ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          Color(0x20000000),
+                          Color(0x8A000000),
+                        ],
+                      ),
+                    ),
                   ),
-                ),
-                child: Center(
-                  child: Text(emoji, style: const TextStyle(fontSize: 72)),
-                ),
+                ],
               ),
             ),
           ),
@@ -86,6 +129,34 @@ class ClassicPlanDetailPage extends ConsumerWidget {
                     Text(displayPlan.description,
                         style:
                             theme.textTheme.bodyMedium?.copyWith(height: 1.6)),
+                    const SizedBox(height: 20),
+                  ],
+
+                  if (galleryImages.isNotEmpty) ...[
+                    Text('精选照片 (${galleryImages.length})',
+                        style: theme.textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      height: 112,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: galleryImages.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 10),
+                        itemBuilder: (context, index) {
+                          final image = galleryImages[index];
+                          return _GalleryImageCard(
+                            image: image,
+                            onTap: () => _openImagePreview(
+                              context,
+                              images: previewImages,
+                              initialIndex:
+                                  coverUrl == null ? index : index + 1,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
                     const SizedBox(height: 20),
                   ],
 
@@ -141,27 +212,239 @@ class ClassicPlanDetailPage extends ConsumerWidget {
     );
   }
 
-  void _usePlan(BuildContext context, WidgetRef ref, ClassicPlan targetPlan) {
+  Future<void> _usePlan(
+    BuildContext context,
+    WidgetRef ref,
+    ClassicPlan targetPlan,
+  ) async {
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    ClassicPlan resolvedPlan = targetPlan;
+    try {
+      resolvedPlan =
+          await ref.read(classicPlanDetailProvider(targetPlan).future);
+    } catch (error) {
+      debugPrint(
+        '[ClassicPlanDetailPage] fallback to summary plan id=${targetPlan.id} error=$error',
+      );
+    }
+
+    final routeGeometryCount = resolvedPlan.plan.routes
+        .where((route) => (route.geometry ?? '').trim().isNotEmpty)
+        .length;
+    debugPrint(
+      '[ClassicPlanDetailPage] use plan id=${resolvedPlan.id} '
+      'overview=${resolvedPlan.plan.overviewGeometry?.length ?? 0} '
+      'routes=${resolvedPlan.plan.routes.length} '
+      'routeGeometryCount=$routeGeometryCount',
+    );
+
     ref.read(planQueryProvider.notifier).loadPlan(
-          targetPlan.plan,
-          draftId: 'classic:${targetPlan.id}',
+          resolvedPlan.plan,
+          draftId: 'classic:${resolvedPlan.id}',
           sourceType: 'classic',
-          sourcePlanId: targetPlan.id,
+          sourcePlanId: resolvedPlan.id,
         );
     ref.read(bottomNavIndexProvider.notifier).state = 0;
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    ScaffoldMessenger.of(context).showSnackBar(
+    if (!context.mounted) return;
+    navigator.popUntil((r) => r.isFirst);
+    messenger.showSnackBar(
       SnackBar(
-        content: Text('已加载「${targetPlan.title}」'),
+        content: Text('已加载「${resolvedPlan.title}」'),
         duration: const Duration(seconds: 2),
       ),
     );
   }
 }
 
+class _DetailCoverFallback extends StatelessWidget {
+  const _DetailCoverFallback({
+    required this.gradients,
+    required this.emoji,
+  });
+
+  final List<Color> gradients;
+  final String emoji;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: gradients,
+        ),
+      ),
+      child: Center(
+        child: Text(emoji, style: const TextStyle(fontSize: 72)),
+      ),
+    );
+  }
+}
+
+class _GalleryDisplayImage {
+  const _GalleryDisplayImage({
+    required this.url,
+    this.title,
+  });
+
+  final String url;
+  final String? title;
+}
+
+List<_GalleryDisplayImage> _buildGalleryImages(TravelPlan plan) {
+  final deduped = <String, _GalleryDisplayImage>{};
+
+  void addImages(Iterable<PlanImage> images) {
+    for (final image in images) {
+      final resolvedUrl = resolveClassicPlanCoverUrl(image.url);
+      if (resolvedUrl == null || resolvedUrl.trim().isEmpty) {
+        continue;
+      }
+      deduped.putIfAbsent(
+        resolvedUrl,
+        () => _GalleryDisplayImage(
+          url: resolvedUrl,
+          title: image.title,
+        ),
+      );
+    }
+  }
+
+  if (plan.galleryImages.isNotEmpty) {
+    addImages(plan.galleryImages);
+  }
+  if (deduped.isEmpty && plan.locationImages.isNotEmpty) {
+    for (final images in plan.locationImages.values) {
+      addImages(images);
+    }
+  }
+  if (deduped.isEmpty) {
+    for (final location in plan.locations) {
+      addImages(location.images);
+    }
+  }
+  return deduped.values.toList(growable: false);
+}
+
+List<_GalleryDisplayImage> _buildPreviewImages({
+  required String? coverUrl,
+  required String coverTitle,
+  required List<_GalleryDisplayImage> galleryImages,
+}) {
+  final images = <_GalleryDisplayImage>[];
+  final seen = <String>{};
+
+  void addImage(String? url, {String? title}) {
+    final resolvedUrl = resolveClassicPlanCoverUrl(url);
+    if (resolvedUrl == null || resolvedUrl.trim().isEmpty) {
+      return;
+    }
+    if (!seen.add(resolvedUrl)) {
+      return;
+    }
+    images.add(_GalleryDisplayImage(url: resolvedUrl, title: title));
+  }
+
+  addImage(coverUrl, title: coverTitle);
+  for (final image in galleryImages) {
+    addImage(image.url, title: image.title);
+  }
+  return images;
+}
+
+void _openImagePreview(
+  BuildContext context, {
+  required List<_GalleryDisplayImage> images,
+  required int initialIndex,
+}) {
+  if (images.isEmpty) return;
+  Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (_) => _ClassicPlanImagePreviewPage(
+        images: images,
+        initialIndex: initialIndex,
+      ),
+    ),
+  );
+}
+
 // ─────────────────────────────────────────────────────────────
 // 子 Widget
 // ─────────────────────────────────────────────────────────────
+
+class _GalleryImageCard extends StatelessWidget {
+  const _GalleryImageCard({
+    required this.image,
+    required this.onTap,
+  });
+
+  final _GalleryDisplayImage image;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: SizedBox(
+          width: 132,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              CachedNetworkImage(
+                imageUrl: image.url,
+                fit: BoxFit.cover,
+                placeholder: (_, __) => Container(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                ),
+                errorWidget: (_, __, ___) => Container(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.image_not_supported_outlined,
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+              ),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.45),
+                    ],
+                  ),
+                ),
+              ),
+              if (image.title != null && image.title!.trim().isNotEmpty)
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 10,
+                  child: Text(
+                    image.title!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 class _StatChip extends StatelessWidget {
   const _StatChip({required this.icon, required this.value});
@@ -339,6 +622,108 @@ class _DayCard extends StatelessWidget {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ClassicPlanImagePreviewPage extends StatefulWidget {
+  const _ClassicPlanImagePreviewPage({
+    required this.images,
+    required this.initialIndex,
+  });
+
+  final List<_GalleryDisplayImage> images;
+  final int initialIndex;
+
+  @override
+  State<_ClassicPlanImagePreviewPage> createState() =>
+      _ClassicPlanImagePreviewPageState();
+}
+
+class _ClassicPlanImagePreviewPageState
+    extends State<_ClassicPlanImagePreviewPage> {
+  late final PageController _pageController;
+  late int _currentIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _currentIndex = widget.initialIndex.clamp(0, widget.images.length - 1);
+    _pageController = PageController(initialPage: _currentIndex);
+  }
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final currentImage = widget.images[_currentIndex];
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: Text('${_currentIndex + 1}/${widget.images.length}'),
+      ),
+      body: Stack(
+        children: [
+          PageView.builder(
+            controller: _pageController,
+            itemCount: widget.images.length,
+            onPageChanged: (index) {
+              setState(() {
+                _currentIndex = index;
+              });
+            },
+            itemBuilder: (context, index) {
+              final image = widget.images[index];
+              return InteractiveViewer(
+                minScale: 1,
+                maxScale: 4,
+                child: Center(
+                  child: CachedNetworkImage(
+                    imageUrl: image.url,
+                    fit: BoxFit.contain,
+                    placeholder: (_, __) =>
+                        const CircularProgressIndicator(color: Colors.white70),
+                    errorWidget: (_, __, ___) => const Icon(
+                      Icons.broken_image_outlined,
+                      color: Colors.white54,
+                      size: 40,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+          if (currentImage.title != null &&
+              currentImage.title!.trim().isNotEmpty)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 24,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Text(
+                  currentImage.title!,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

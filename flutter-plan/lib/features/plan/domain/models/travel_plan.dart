@@ -15,6 +15,10 @@ class TravelPlan with _$TravelPlan {
     required List<DailyItinerary> dailyItineraries,
     @Default('moderate') String travelMode, // relaxed, moderate, intensive
     String? coverImage,
+    String? overviewGeometry,
+    @Default(<PlanImage>[]) List<PlanImage> galleryImages,
+    @Default(<String, List<PlanImage>>{})
+    Map<String, List<PlanImage>> locationImages,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) = _TravelPlan;
@@ -31,6 +35,7 @@ class TravelLocation with _$TravelLocation {
     required String name,
     required double latitude,
     required double longitude,
+    @Default(<PlanImage>[]) List<PlanImage> images,
     @Default(false) bool isDeleted,
     int? order,
   }) = _TravelLocation;
@@ -48,6 +53,7 @@ class TravelRoute with _$TravelRoute {
     required String toLocationId,
     required double distance, // 距离（公里）
     required int duration, // 时长（分钟）
+    String? geometry,
     required List<RoutePoint> points,
   }) = _TravelRoute;
 
@@ -65,6 +71,26 @@ class RoutePoint with _$RoutePoint {
 
   factory RoutePoint.fromJson(Map<String, dynamic> json) =>
       _$RoutePointFromJson(json);
+}
+
+@freezed
+class PlanImage with _$PlanImage {
+  const factory PlanImage({
+    String? id,
+    required String url,
+    String? relationType,
+    String? locationId,
+    String? title,
+    String? mimeType,
+    int? width,
+    int? height,
+    String? authorName,
+    String? authorUri,
+    String? authorPhotoUri,
+  }) = _PlanImage;
+
+  factory PlanImage.fromJson(Map<String, dynamic> json) =>
+      _$PlanImageFromJson(json);
 }
 
 /// 每日行程

@@ -22,6 +22,19 @@ _$TravelPlanImpl _$$TravelPlanImplFromJson(Map<String, dynamic> json) =>
           .toList(),
       travelMode: json['travelMode'] as String? ?? 'moderate',
       coverImage: json['coverImage'] as String?,
+      overviewGeometry: json['overviewGeometry'] as String?,
+      galleryImages: (json['galleryImages'] as List<dynamic>?)
+              ?.map((e) => PlanImage.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const <PlanImage>[],
+      locationImages: (json['locationImages'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(
+                k,
+                (e as List<dynamic>)
+                    .map((e) => PlanImage.fromJson(e as Map<String, dynamic>))
+                    .toList()),
+          ) ??
+          const <String, List<PlanImage>>{},
       createdAt: json['createdAt'] == null
           ? null
           : DateTime.parse(json['createdAt'] as String),
@@ -40,6 +53,9 @@ Map<String, dynamic> _$$TravelPlanImplToJson(_$TravelPlanImpl instance) =>
       'dailyItineraries': instance.dailyItineraries,
       'travelMode': instance.travelMode,
       'coverImage': instance.coverImage,
+      'overviewGeometry': instance.overviewGeometry,
+      'galleryImages': instance.galleryImages,
+      'locationImages': instance.locationImages,
       'createdAt': instance.createdAt?.toIso8601String(),
       'updatedAt': instance.updatedAt?.toIso8601String(),
     };
@@ -50,6 +66,10 @@ _$TravelLocationImpl _$$TravelLocationImplFromJson(Map<String, dynamic> json) =>
       name: json['name'] as String,
       latitude: (json['latitude'] as num).toDouble(),
       longitude: (json['longitude'] as num).toDouble(),
+      images: (json['images'] as List<dynamic>?)
+              ?.map((e) => PlanImage.fromJson(e as Map<String, dynamic>))
+              .toList() ??
+          const <PlanImage>[],
       isDeleted: json['isDeleted'] as bool? ?? false,
       order: (json['order'] as num?)?.toInt(),
     );
@@ -61,6 +81,7 @@ Map<String, dynamic> _$$TravelLocationImplToJson(
       'name': instance.name,
       'latitude': instance.latitude,
       'longitude': instance.longitude,
+      'images': instance.images,
       'isDeleted': instance.isDeleted,
       'order': instance.order,
     };
@@ -72,6 +93,7 @@ _$TravelRouteImpl _$$TravelRouteImplFromJson(Map<String, dynamic> json) =>
       toLocationId: json['toLocationId'] as String,
       distance: (json['distance'] as num).toDouble(),
       duration: (json['duration'] as num).toInt(),
+      geometry: json['geometry'] as String?,
       points: (json['points'] as List<dynamic>)
           .map((e) => RoutePoint.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -84,6 +106,7 @@ Map<String, dynamic> _$$TravelRouteImplToJson(_$TravelRouteImpl instance) =>
       'toLocationId': instance.toLocationId,
       'distance': instance.distance,
       'duration': instance.duration,
+      'geometry': instance.geometry,
       'points': instance.points,
     };
 
@@ -97,6 +120,36 @@ Map<String, dynamic> _$$RoutePointImplToJson(_$RoutePointImpl instance) =>
     <String, dynamic>{
       'latitude': instance.latitude,
       'longitude': instance.longitude,
+    };
+
+_$PlanImageImpl _$$PlanImageImplFromJson(Map<String, dynamic> json) =>
+    _$PlanImageImpl(
+      id: json['id'] as String?,
+      url: json['url'] as String,
+      relationType: json['relationType'] as String?,
+      locationId: json['locationId'] as String?,
+      title: json['title'] as String?,
+      mimeType: json['mimeType'] as String?,
+      width: (json['width'] as num?)?.toInt(),
+      height: (json['height'] as num?)?.toInt(),
+      authorName: json['authorName'] as String?,
+      authorUri: json['authorUri'] as String?,
+      authorPhotoUri: json['authorPhotoUri'] as String?,
+    );
+
+Map<String, dynamic> _$$PlanImageImplToJson(_$PlanImageImpl instance) =>
+    <String, dynamic>{
+      'id': instance.id,
+      'url': instance.url,
+      'relationType': instance.relationType,
+      'locationId': instance.locationId,
+      'title': instance.title,
+      'mimeType': instance.mimeType,
+      'width': instance.width,
+      'height': instance.height,
+      'authorName': instance.authorName,
+      'authorUri': instance.authorUri,
+      'authorPhotoUri': instance.authorPhotoUri,
     };
 
 _$DailyItineraryImpl _$$DailyItineraryImplFromJson(Map<String, dynamic> json) =>

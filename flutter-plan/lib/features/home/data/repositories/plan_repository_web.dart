@@ -129,6 +129,7 @@ class PlanRepository {
       locations: locations,
       routes: [],
       dailyItineraries: dailyItineraries,
+      overviewGeometry: vroom.overviewGeometry,
     );
     return RouteQueryResult(plans: [plan], vroomResponse: vroom);
   }
@@ -150,18 +151,19 @@ class PlanRepository {
       if (!syncToPocketBase) {
         return true;
       }
+      final planForStorage = _sanitizePlanForStorage(plan);
       final recordId = await pbService.syncPlan({
         'pb_record_id': null,
-        'title': plan.title,
-        'travel_mode': plan.travelMode,
-        'locations_json':
-            jsonEncode(plan.locations.map((l) => l.toJson()).toList()),
+        'title': planForStorage.title,
+        'travel_mode': planForStorage.travelMode,
+        'locations_json': jsonEncode(
+            planForStorage.locations.map((l) => l.toJson()).toList()),
         'routes_json': jsonEncode({
           if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
           if (editorMeta != null) 'editorMeta': editorMeta,
         }),
-        'daily_itineraries_json':
-            jsonEncode(plan.dailyItineraries.map((d) => d.toJson()).toList()),
+        'daily_itineraries_json': jsonEncode(
+            planForStorage.dailyItineraries.map((d) => d.toJson()).toList()),
         'tags': tags ?? '',
         'visibility': 'private',
         'shared_with_json': '[]',
@@ -344,6 +346,31 @@ class PlanRepository {
         totalDuration: route.duration ~/ 60,
       );
     }).toList();
+  }
+
+  TravelPlan _sanitizePlanForStorage(TravelPlan plan) {
+    final activeLocations = plan.locations
+        .where((location) => !location.isDeleted)
+        .toList(growable: false);
+    final activeIds = activeLocations.map((location) => location.id).toSet();
+    final daily = plan.dailyItineraries
+        .map((itinerary) => itinerary.copyWith(
+              locationIds: itinerary.locationIds
+                  .where(activeIds.contains)
+                  .toList(growable: false),
+            ))
+        .where((itinerary) => itinerary.locationIds.isNotEmpty)
+        .toList(growable: false);
+    final routes = plan.routes
+        .where((route) =>
+            activeIds.contains(route.fromLocationId) &&
+            activeIds.contains(route.toLocationId))
+        .toList(growable: false);
+    return plan.copyWith(
+      locations: activeLocations,
+      routes: routes,
+      dailyItineraries: daily,
+    );
   }
 }
 

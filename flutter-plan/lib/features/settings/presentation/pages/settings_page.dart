@@ -4,10 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 
-import '../../../../core/theme/theme_provider.dart';
 import '../../../../core/services/notification_service.dart';
-import '../../../../core/services/pmtiles_cache_service.dart';
 import '../../../../core/services/pocketbase_service.dart';
+import '../../../../core/theme/theme_provider.dart';
 
 // ─────────────────────────────────────────────────────────────
 // Providers
@@ -134,7 +133,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       child: Text(
                         '选择每日提醒时间',
                         style: TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.w600),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                     TextButton(
@@ -378,196 +379,193 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     );
   }
 
-  Future<void> _clearCache() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('清除缓存'),
-        content: const Text('将清除地图瓦片缓存，下次使用时需重新下载。'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('清除'),
-          ),
-        ],
-      ),
-    );
-    if (confirm != true || !mounted) return;
-    try {
-      await PmtilesCacheService.instance.clearCache();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('缓存已清除')));
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('清除失败: $e')));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
     final locale = ref.watch(localeProvider);
     final themeMode = ref.watch(appThemeModeProvider);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('设置'), centerTitle: true),
+      backgroundColor:
+          isDark ? const Color(0xFF07131F) : const Color(0xFFF2F7FC),
       body: ListView(
+        padding: EdgeInsets.zero,
         children: [
-          // ── 外观 ─────────────────────────────────────────────
-          _SectionHeader('外观', theme),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: SegmentedButton<AppThemeMode>(
-              segments: AppThemeMode.values
-                  .map(
-                    (m) => ButtonSegment<AppThemeMode>(
-                      value: m,
-                      icon: Icon(m.icon),
-                      label: Text(m.label),
+          SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _SettingsTopBar(theme: theme),
+                  const SizedBox(height: 18),
+                  _SettingsGroupCard(
+                    title: '外观',
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      child: SegmentedButton<AppThemeMode>(
+                        segments: AppThemeMode.values
+                            .map(
+                              (m) => ButtonSegment<AppThemeMode>(
+                                value: m,
+                                icon: Icon(m.icon),
+                                label: Text(m.label),
+                              ),
+                            )
+                            .toList(),
+                        selected: {themeMode},
+                        onSelectionChanged: (values) {
+                          if (values.isNotEmpty) {
+                            ref
+                                .read(appThemeModeProvider.notifier)
+                                .setMode(values.first);
+                          }
+                        },
+                      ),
                     ),
-                  )
-                  .toList(),
-              selected: {themeMode},
-              onSelectionChanged: (values) {
-                if (values.isNotEmpty) {
-                  ref.read(appThemeModeProvider.notifier).setMode(values.first);
-                }
-              },
-            ),
-          ),
-          const Divider(),
-
-          // ── 账号 ─────────────────────────────────────────────
-          _SectionHeader('账号', theme),
-          ListTile(
-            leading: const Icon(Icons.account_circle_outlined),
-            title: Text(
-              _authLoaded ? (_isGuest ? '游客模式' : '已登录') : '账号状态加载中',
-            ),
-            subtitle: Text(
-              _authLoaded
-                  ? (_authEmail?.isNotEmpty == true ? _authEmail! : '未绑定邮箱')
-                  : '...',
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _authBusy ? null : _showEmailAuthDialog,
-                  icon: const Icon(Icons.email_outlined),
-                  label: const Text('邮箱登录'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: _authBusy ? null : _signInWithApple,
-                  icon: const Icon(Icons.apple),
-                  label: const Text('Apple 登录'),
-                ),
-                if (!_isGuest)
-                  TextButton(
-                    onPressed: _authBusy ? null : _signOutToGuest,
-                    child: const Text('退出到游客模式'),
                   ),
-              ],
-            ),
-          ),
-          const Divider(),
-
-          // ── 区域 ─────────────────────────────────────────────
-          _SectionHeader('区域', theme),
-          ListTile(
-            leading: const Icon(Icons.language),
-            title: const Text('语言'),
-            subtitle: Text(_languageName(locale)),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _showLanguageDialog,
-          ),
-          const Divider(),
-
-          // ── 通知 ─────────────────────────────────────────────
-          _SectionHeader('通知', theme),
-          SwitchListTile(
-            secondary: const Icon(Icons.notifications_outlined),
-            title: const Text('每日出行提醒'),
-            subtitle: const Text('在指定时间提醒查看计划'),
-            value: _notifLoaded ? _notifEnabled : false,
-            onChanged: _notifLoaded ? _toggleNotification : null,
-          ),
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 200),
-            child: _notifEnabled
-                ? ListTile(
-                    key: const ValueKey('time_tile'),
-                    leading: const Icon(Icons.access_time_outlined),
-                    title: const Text('提醒时间'),
-                    subtitle: Text(_reminderTime.format(context)),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: _pickReminderTime,
-                  )
-                : const SizedBox.shrink(key: ValueKey('time_hidden')),
-          ),
-          const Divider(),
-
-          // ── 存储 ─────────────────────────────────────────────
-          _SectionHeader('存储', theme),
-          ListTile(
-            leading: const Icon(Icons.delete_sweep_outlined),
-            title: const Text('清除地图缓存'),
-            subtitle: const Text('释放本地瓦片缓存占用空间'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _clearCache,
-          ),
-          const Divider(),
-
-          // ── 关于 ─────────────────────────────────────────────
-          _SectionHeader('关于', theme),
-          ListTile(
-            leading: const Icon(Icons.info_outline),
-            title: const Text('关于 漫游计划'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => showAboutDialog(
-              context: context,
-              applicationName: '漫游计划',
-              applicationVersion: '1.0.0',
-              applicationIcon: const Icon(Icons.map, size: 48),
-              children: const [
-                Text('智能旅行规划助手，基于 AI + 地图引擎，帮你规划完美旅程。'),
-                SizedBox(height: 8),
-              ],
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.privacy_tip_outlined),
-            title: const Text('隐私政策'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _showSimplePage(
-              context,
-              title: '隐私政策',
-              body: '本应用仅在本地存储您的旅行计划数据。\n\n'
-                  '使用地图服务时，设备 IP 会发送给地图瓦片服务器。\n\n'
-                  '我们不会主动收集或分享您的个人信息。',
-            ),
-          ),
-          const SizedBox(height: 24),
-          Center(
-            child: Text(
-              '漫游计划 v1.0.0',
-              style: TextStyle(
-                fontSize: 12,
-                color: theme.colorScheme.outlineVariant,
+                  const SizedBox(height: 14),
+                  _SettingsGroupCard(
+                    title: '账号',
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.account_circle_outlined),
+                          title: Text(
+                            _authLoaded
+                                ? (_isGuest ? '游客模式' : '已登录')
+                                : '账号状态加载中',
+                          ),
+                          subtitle: Text(
+                            _authLoaded
+                                ? (_authEmail?.isNotEmpty == true
+                                    ? _authEmail!
+                                    : '未绑定邮箱')
+                                : '...',
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              OutlinedButton.icon(
+                                onPressed:
+                                    _authBusy ? null : _showEmailAuthDialog,
+                                icon: const Icon(Icons.email_outlined),
+                                label: const Text('邮箱登录'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _authBusy ? null : _signInWithApple,
+                                icon: const Icon(Icons.apple),
+                                label: const Text('Apple 登录'),
+                              ),
+                              if (!_isGuest)
+                                TextButton(
+                                  onPressed: _authBusy ? null : _signOutToGuest,
+                                  child: const Text('退出到游客模式'),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _SettingsGroupCard(
+                    title: '区域',
+                    child: ListTile(
+                      leading: const Icon(Icons.language),
+                      title: const Text('语言'),
+                      subtitle: Text(_languageName(locale)),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: _showLanguageDialog,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _SettingsGroupCard(
+                    title: '通知',
+                    child: Column(
+                      children: [
+                        SwitchListTile(
+                          secondary: const Icon(Icons.notifications_outlined),
+                          title: const Text('每日出行提醒'),
+                          subtitle: const Text('在指定时间提醒查看计划'),
+                          value: _notifLoaded ? _notifEnabled : false,
+                          onChanged: _notifLoaded ? _toggleNotification : null,
+                        ),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 200),
+                          child: _notifEnabled
+                              ? ListTile(
+                                  key: const ValueKey('time_tile'),
+                                  leading:
+                                      const Icon(Icons.access_time_outlined),
+                                  title: const Text('提醒时间'),
+                                  subtitle: Text(_reminderTime.format(context)),
+                                  trailing: const Icon(Icons.chevron_right),
+                                  onTap: _pickReminderTime,
+                                )
+                              : const SizedBox.shrink(
+                                  key: ValueKey('time_hidden'),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  _SettingsGroupCard(
+                    title: '关于',
+                    child: Column(
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.info_outline),
+                          title: const Text('关于 漫游计划'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => showAboutDialog(
+                            context: context,
+                            applicationName: '漫游计划',
+                            applicationVersion: '1.0.0',
+                            applicationIcon: const Icon(Icons.map, size: 48),
+                            children: const [
+                              Text('智能旅行规划助手，基于 AI + 地图引擎，帮你规划完美旅程。'),
+                              SizedBox(height: 8),
+                            ],
+                          ),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.privacy_tip_outlined),
+                          title: const Text('隐私政策'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => _showSimplePage(
+                            context,
+                            title: '隐私政策',
+                            body: '本应用仅在本地存储您的旅行计划数据。\n\n'
+                                '使用地图服务时，设备 IP 会发送给地图服务提供方。\n\n'
+                                '我们不会主动收集或分享您的个人信息。',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  Center(
+                    child: Text(
+                      '漫游计划 v1.0.0',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: theme.colorScheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 16),
         ],
       ),
     );
@@ -600,25 +598,116 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   }
 }
 
-// ─────────────────────────────────────────────────────────────
-// Section Header
-// ─────────────────────────────────────────────────────────────
+class _SettingsTopBar extends StatelessWidget {
+  const _SettingsTopBar({required this.theme});
 
-class _SectionHeader extends StatelessWidget {
-  const _SectionHeader(this.label, this.theme);
-  final String label;
   final ThemeData theme;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-      child: Text(
-        label,
-        style: theme.textTheme.labelLarge?.copyWith(
-          color: theme.colorScheme.primary,
-          fontWeight: FontWeight.w600,
+    final isDark = theme.brightness == Brightness.dark;
+    return Row(
+      children: [
+        Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: () => Navigator.of(context).maybePop(),
+            borderRadius: BorderRadius.circular(18),
+            child: Ink(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF132433).withValues(alpha: 0.9)
+                    : Colors.white.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: isDark
+                      ? const Color(0xFF2D475E)
+                      : const Color(0xFFD9E7F5),
+                ),
+              ),
+              child: Icon(
+                Icons.arrow_back_rounded,
+                color:
+                    isDark ? const Color(0xFFF1F6FB) : const Color(0xFF183650),
+              ),
+            ),
+          ),
         ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '设置',
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '外观、账号与提醒',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsGroupCard extends StatelessWidget {
+  const _SettingsGroupCard({
+    required this.title,
+    required this.child,
+  });
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    return Container(
+      decoration: BoxDecoration(
+        color: isDark
+            ? const Color(0xFF122333).withValues(alpha: 0.94)
+            : Colors.white.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(26),
+        border: Border.all(
+          color: isDark ? const Color(0xFF2D475E) : const Color(0xFFDCE8F5),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: isDark
+                ? Colors.black.withValues(alpha: 0.14)
+                : const Color(0xFF4E6F92).withValues(alpha: 0.06),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
+            child: Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          child,
+        ],
       ),
     );
   }

@@ -247,6 +247,7 @@ class ServerSnapshot {
             toName: toPlace.name,
             distanceKm: route.distance,
             durationHours: route.duration / 60,
+            geometry: route.geometry,
           ),
         );
       }

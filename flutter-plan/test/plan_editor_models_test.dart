@@ -5,6 +5,66 @@ import 'package:flutter_plan/core/services/route_planning_service.dart';
 
 void main() {
   group('PlanEditor models', () {
+    test('travel plan keeps overview geometry from json', () {
+      final plan = TravelPlan.fromJson({
+        'id': 'p0',
+        'title': '经典路线',
+        'userId': 'system',
+        'locations': const [],
+        'routes': const [],
+        'dailyItineraries': const [],
+        'overviewGeometry': 'encoded_polyline',
+      });
+
+      expect(plan.overviewGeometry, 'encoded_polyline');
+      expect(plan.toJson()['overviewGeometry'], 'encoded_polyline');
+    });
+
+    test('travel plan keeps gallery images from json', () {
+      final plan = TravelPlan.fromJson({
+        'id': 'p_gallery',
+        'title': '经典路线',
+        'userId': 'system',
+        'locations': [
+          {
+            'id': 'loc_1',
+            'name': '外滩',
+            'latitude': 31.2397,
+            'longitude': 121.49,
+            'images': [
+              {
+                'id': 'img_loc_1',
+                'url': 'http://example.com/location.jpg',
+                'title': '外滩',
+              },
+            ],
+          },
+        ],
+        'routes': const [],
+        'dailyItineraries': const [],
+        'galleryImages': [
+          {
+            'id': 'img_1',
+            'url': 'http://example.com/cover.jpg',
+            'title': '经典封面',
+          },
+        ],
+        'locationImages': {
+          'loc_1': [
+            {
+              'id': 'img_loc_1',
+              'url': 'http://example.com/location.jpg',
+              'title': '外滩',
+            },
+          ],
+        },
+      });
+
+      expect(plan.galleryImages, hasLength(1));
+      expect(plan.locationImages['loc_1'], hasLength(1));
+      expect(plan.locations.first.images, hasLength(1));
+    });
+
     test('build snapshot and draft from plan + vroom', () {
       final plan = TravelPlan(
         id: 'p1',

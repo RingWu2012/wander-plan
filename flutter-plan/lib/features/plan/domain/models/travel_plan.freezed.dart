@@ -30,6 +30,10 @@ mixin _$TravelPlan {
   String get travelMode =>
       throw _privateConstructorUsedError; // relaxed, moderate, intensive
   String? get coverImage => throw _privateConstructorUsedError;
+  String? get overviewGeometry => throw _privateConstructorUsedError;
+  List<PlanImage> get galleryImages => throw _privateConstructorUsedError;
+  Map<String, List<PlanImage>> get locationImages =>
+      throw _privateConstructorUsedError;
   DateTime? get createdAt => throw _privateConstructorUsedError;
   DateTime? get updatedAt => throw _privateConstructorUsedError;
 
@@ -54,6 +58,9 @@ abstract class $TravelPlanCopyWith<$Res> {
       List<DailyItinerary> dailyItineraries,
       String travelMode,
       String? coverImage,
+      String? overviewGeometry,
+      List<PlanImage> galleryImages,
+      Map<String, List<PlanImage>> locationImages,
       DateTime? createdAt,
       DateTime? updatedAt});
 }
@@ -79,6 +86,9 @@ class _$TravelPlanCopyWithImpl<$Res, $Val extends TravelPlan>
     Object? dailyItineraries = null,
     Object? travelMode = null,
     Object? coverImage = freezed,
+    Object? overviewGeometry = freezed,
+    Object? galleryImages = null,
+    Object? locationImages = null,
     Object? createdAt = freezed,
     Object? updatedAt = freezed,
   }) {
@@ -115,6 +125,18 @@ class _$TravelPlanCopyWithImpl<$Res, $Val extends TravelPlan>
           ? _value.coverImage
           : coverImage // ignore: cast_nullable_to_non_nullable
               as String?,
+      overviewGeometry: freezed == overviewGeometry
+          ? _value.overviewGeometry
+          : overviewGeometry // ignore: cast_nullable_to_non_nullable
+              as String?,
+      galleryImages: null == galleryImages
+          ? _value.galleryImages
+          : galleryImages // ignore: cast_nullable_to_non_nullable
+              as List<PlanImage>,
+      locationImages: null == locationImages
+          ? _value.locationImages
+          : locationImages // ignore: cast_nullable_to_non_nullable
+              as Map<String, List<PlanImage>>,
       createdAt: freezed == createdAt
           ? _value.createdAt
           : createdAt // ignore: cast_nullable_to_non_nullable
@@ -144,6 +166,9 @@ abstract class _$$TravelPlanImplCopyWith<$Res>
       List<DailyItinerary> dailyItineraries,
       String travelMode,
       String? coverImage,
+      String? overviewGeometry,
+      List<PlanImage> galleryImages,
+      Map<String, List<PlanImage>> locationImages,
       DateTime? createdAt,
       DateTime? updatedAt});
 }
@@ -167,6 +192,9 @@ class __$$TravelPlanImplCopyWithImpl<$Res>
     Object? dailyItineraries = null,
     Object? travelMode = null,
     Object? coverImage = freezed,
+    Object? overviewGeometry = freezed,
+    Object? galleryImages = null,
+    Object? locationImages = null,
     Object? createdAt = freezed,
     Object? updatedAt = freezed,
   }) {
@@ -203,6 +231,18 @@ class __$$TravelPlanImplCopyWithImpl<$Res>
           ? _value.coverImage
           : coverImage // ignore: cast_nullable_to_non_nullable
               as String?,
+      overviewGeometry: freezed == overviewGeometry
+          ? _value.overviewGeometry
+          : overviewGeometry // ignore: cast_nullable_to_non_nullable
+              as String?,
+      galleryImages: null == galleryImages
+          ? _value._galleryImages
+          : galleryImages // ignore: cast_nullable_to_non_nullable
+              as List<PlanImage>,
+      locationImages: null == locationImages
+          ? _value._locationImages
+          : locationImages // ignore: cast_nullable_to_non_nullable
+              as Map<String, List<PlanImage>>,
       createdAt: freezed == createdAt
           ? _value.createdAt
           : createdAt // ignore: cast_nullable_to_non_nullable
@@ -227,11 +267,17 @@ class _$TravelPlanImpl implements _TravelPlan {
       required final List<DailyItinerary> dailyItineraries,
       this.travelMode = 'moderate',
       this.coverImage,
+      this.overviewGeometry,
+      final List<PlanImage> galleryImages = const <PlanImage>[],
+      final Map<String, List<PlanImage>> locationImages =
+          const <String, List<PlanImage>>{},
       this.createdAt,
       this.updatedAt})
       : _locations = locations,
         _routes = routes,
-        _dailyItineraries = dailyItineraries;
+        _dailyItineraries = dailyItineraries,
+        _galleryImages = galleryImages,
+        _locationImages = locationImages;
 
   factory _$TravelPlanImpl.fromJson(Map<String, dynamic> json) =>
       _$$TravelPlanImplFromJson(json);
@@ -274,13 +320,33 @@ class _$TravelPlanImpl implements _TravelPlan {
   @override
   final String? coverImage;
   @override
+  final String? overviewGeometry;
+  final List<PlanImage> _galleryImages;
+  @override
+  @JsonKey()
+  List<PlanImage> get galleryImages {
+    if (_galleryImages is EqualUnmodifiableListView) return _galleryImages;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_galleryImages);
+  }
+
+  final Map<String, List<PlanImage>> _locationImages;
+  @override
+  @JsonKey()
+  Map<String, List<PlanImage>> get locationImages {
+    if (_locationImages is EqualUnmodifiableMapView) return _locationImages;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableMapView(_locationImages);
+  }
+
+  @override
   final DateTime? createdAt;
   @override
   final DateTime? updatedAt;
 
   @override
   String toString() {
-    return 'TravelPlan(id: $id, title: $title, userId: $userId, locations: $locations, routes: $routes, dailyItineraries: $dailyItineraries, travelMode: $travelMode, coverImage: $coverImage, createdAt: $createdAt, updatedAt: $updatedAt)';
+    return 'TravelPlan(id: $id, title: $title, userId: $userId, locations: $locations, routes: $routes, dailyItineraries: $dailyItineraries, travelMode: $travelMode, coverImage: $coverImage, overviewGeometry: $overviewGeometry, galleryImages: $galleryImages, locationImages: $locationImages, createdAt: $createdAt, updatedAt: $updatedAt)';
   }
 
   @override
@@ -300,6 +366,12 @@ class _$TravelPlanImpl implements _TravelPlan {
                 other.travelMode == travelMode) &&
             (identical(other.coverImage, coverImage) ||
                 other.coverImage == coverImage) &&
+            (identical(other.overviewGeometry, overviewGeometry) ||
+                other.overviewGeometry == overviewGeometry) &&
+            const DeepCollectionEquality()
+                .equals(other._galleryImages, _galleryImages) &&
+            const DeepCollectionEquality()
+                .equals(other._locationImages, _locationImages) &&
             (identical(other.createdAt, createdAt) ||
                 other.createdAt == createdAt) &&
             (identical(other.updatedAt, updatedAt) ||
@@ -318,6 +390,9 @@ class _$TravelPlanImpl implements _TravelPlan {
       const DeepCollectionEquality().hash(_dailyItineraries),
       travelMode,
       coverImage,
+      overviewGeometry,
+      const DeepCollectionEquality().hash(_galleryImages),
+      const DeepCollectionEquality().hash(_locationImages),
       createdAt,
       updatedAt);
 
@@ -345,6 +420,9 @@ abstract class _TravelPlan implements TravelPlan {
       required final List<DailyItinerary> dailyItineraries,
       final String travelMode,
       final String? coverImage,
+      final String? overviewGeometry,
+      final List<PlanImage> galleryImages,
+      final Map<String, List<PlanImage>> locationImages,
       final DateTime? createdAt,
       final DateTime? updatedAt}) = _$TravelPlanImpl;
 
@@ -368,6 +446,12 @@ abstract class _TravelPlan implements TravelPlan {
   @override // relaxed, moderate, intensive
   String? get coverImage;
   @override
+  String? get overviewGeometry;
+  @override
+  List<PlanImage> get galleryImages;
+  @override
+  Map<String, List<PlanImage>> get locationImages;
+  @override
   DateTime? get createdAt;
   @override
   DateTime? get updatedAt;
@@ -387,6 +471,7 @@ mixin _$TravelLocation {
   String get name => throw _privateConstructorUsedError;
   double get latitude => throw _privateConstructorUsedError;
   double get longitude => throw _privateConstructorUsedError;
+  List<PlanImage> get images => throw _privateConstructorUsedError;
   bool get isDeleted => throw _privateConstructorUsedError;
   int? get order => throw _privateConstructorUsedError;
 
@@ -407,6 +492,7 @@ abstract class $TravelLocationCopyWith<$Res> {
       String name,
       double latitude,
       double longitude,
+      List<PlanImage> images,
       bool isDeleted,
       int? order});
 }
@@ -428,6 +514,7 @@ class _$TravelLocationCopyWithImpl<$Res, $Val extends TravelLocation>
     Object? name = null,
     Object? latitude = null,
     Object? longitude = null,
+    Object? images = null,
     Object? isDeleted = null,
     Object? order = freezed,
   }) {
@@ -448,6 +535,10 @@ class _$TravelLocationCopyWithImpl<$Res, $Val extends TravelLocation>
           ? _value.longitude
           : longitude // ignore: cast_nullable_to_non_nullable
               as double,
+      images: null == images
+          ? _value.images
+          : images // ignore: cast_nullable_to_non_nullable
+              as List<PlanImage>,
       isDeleted: null == isDeleted
           ? _value.isDeleted
           : isDeleted // ignore: cast_nullable_to_non_nullable
@@ -473,6 +564,7 @@ abstract class _$$TravelLocationImplCopyWith<$Res>
       String name,
       double latitude,
       double longitude,
+      List<PlanImage> images,
       bool isDeleted,
       int? order});
 }
@@ -492,6 +584,7 @@ class __$$TravelLocationImplCopyWithImpl<$Res>
     Object? name = null,
     Object? latitude = null,
     Object? longitude = null,
+    Object? images = null,
     Object? isDeleted = null,
     Object? order = freezed,
   }) {
@@ -512,6 +605,10 @@ class __$$TravelLocationImplCopyWithImpl<$Res>
           ? _value.longitude
           : longitude // ignore: cast_nullable_to_non_nullable
               as double,
+      images: null == images
+          ? _value._images
+          : images // ignore: cast_nullable_to_non_nullable
+              as List<PlanImage>,
       isDeleted: null == isDeleted
           ? _value.isDeleted
           : isDeleted // ignore: cast_nullable_to_non_nullable
@@ -532,8 +629,10 @@ class _$TravelLocationImpl implements _TravelLocation {
       required this.name,
       required this.latitude,
       required this.longitude,
+      final List<PlanImage> images = const <PlanImage>[],
       this.isDeleted = false,
-      this.order});
+      this.order})
+      : _images = images;
 
   factory _$TravelLocationImpl.fromJson(Map<String, dynamic> json) =>
       _$$TravelLocationImplFromJson(json);
@@ -546,6 +645,15 @@ class _$TravelLocationImpl implements _TravelLocation {
   final double latitude;
   @override
   final double longitude;
+  final List<PlanImage> _images;
+  @override
+  @JsonKey()
+  List<PlanImage> get images {
+    if (_images is EqualUnmodifiableListView) return _images;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_images);
+  }
+
   @override
   @JsonKey()
   final bool isDeleted;
@@ -554,7 +662,7 @@ class _$TravelLocationImpl implements _TravelLocation {
 
   @override
   String toString() {
-    return 'TravelLocation(id: $id, name: $name, latitude: $latitude, longitude: $longitude, isDeleted: $isDeleted, order: $order)';
+    return 'TravelLocation(id: $id, name: $name, latitude: $latitude, longitude: $longitude, images: $images, isDeleted: $isDeleted, order: $order)';
   }
 
   @override
@@ -568,6 +676,7 @@ class _$TravelLocationImpl implements _TravelLocation {
                 other.latitude == latitude) &&
             (identical(other.longitude, longitude) ||
                 other.longitude == longitude) &&
+            const DeepCollectionEquality().equals(other._images, _images) &&
             (identical(other.isDeleted, isDeleted) ||
                 other.isDeleted == isDeleted) &&
             (identical(other.order, order) || other.order == order));
@@ -575,8 +684,8 @@ class _$TravelLocationImpl implements _TravelLocation {
 
   @JsonKey(ignore: true)
   @override
-  int get hashCode =>
-      Object.hash(runtimeType, id, name, latitude, longitude, isDeleted, order);
+  int get hashCode => Object.hash(runtimeType, id, name, latitude, longitude,
+      const DeepCollectionEquality().hash(_images), isDeleted, order);
 
   @JsonKey(ignore: true)
   @override
@@ -599,6 +708,7 @@ abstract class _TravelLocation implements TravelLocation {
       required final String name,
       required final double latitude,
       required final double longitude,
+      final List<PlanImage> images,
       final bool isDeleted,
       final int? order}) = _$TravelLocationImpl;
 
@@ -613,6 +723,8 @@ abstract class _TravelLocation implements TravelLocation {
   double get latitude;
   @override
   double get longitude;
+  @override
+  List<PlanImage> get images;
   @override
   bool get isDeleted;
   @override
@@ -634,6 +746,7 @@ mixin _$TravelRoute {
   String get toLocationId => throw _privateConstructorUsedError;
   double get distance => throw _privateConstructorUsedError; // 距离（公里）
   int get duration => throw _privateConstructorUsedError; // 时长（分钟）
+  String? get geometry => throw _privateConstructorUsedError;
   List<RoutePoint> get points => throw _privateConstructorUsedError;
 
   Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
@@ -654,6 +767,7 @@ abstract class $TravelRouteCopyWith<$Res> {
       String toLocationId,
       double distance,
       int duration,
+      String? geometry,
       List<RoutePoint> points});
 }
 
@@ -675,6 +789,7 @@ class _$TravelRouteCopyWithImpl<$Res, $Val extends TravelRoute>
     Object? toLocationId = null,
     Object? distance = null,
     Object? duration = null,
+    Object? geometry = freezed,
     Object? points = null,
   }) {
     return _then(_value.copyWith(
@@ -698,6 +813,10 @@ class _$TravelRouteCopyWithImpl<$Res, $Val extends TravelRoute>
           ? _value.duration
           : duration // ignore: cast_nullable_to_non_nullable
               as int,
+      geometry: freezed == geometry
+          ? _value.geometry
+          : geometry // ignore: cast_nullable_to_non_nullable
+              as String?,
       points: null == points
           ? _value.points
           : points // ignore: cast_nullable_to_non_nullable
@@ -720,6 +839,7 @@ abstract class _$$TravelRouteImplCopyWith<$Res>
       String toLocationId,
       double distance,
       int duration,
+      String? geometry,
       List<RoutePoint> points});
 }
 
@@ -739,6 +859,7 @@ class __$$TravelRouteImplCopyWithImpl<$Res>
     Object? toLocationId = null,
     Object? distance = null,
     Object? duration = null,
+    Object? geometry = freezed,
     Object? points = null,
   }) {
     return _then(_$TravelRouteImpl(
@@ -762,6 +883,10 @@ class __$$TravelRouteImplCopyWithImpl<$Res>
           ? _value.duration
           : duration // ignore: cast_nullable_to_non_nullable
               as int,
+      geometry: freezed == geometry
+          ? _value.geometry
+          : geometry // ignore: cast_nullable_to_non_nullable
+              as String?,
       points: null == points
           ? _value._points
           : points // ignore: cast_nullable_to_non_nullable
@@ -779,6 +904,7 @@ class _$TravelRouteImpl implements _TravelRoute {
       required this.toLocationId,
       required this.distance,
       required this.duration,
+      this.geometry,
       required final List<RoutePoint> points})
       : _points = points;
 
@@ -797,8 +923,9 @@ class _$TravelRouteImpl implements _TravelRoute {
   @override
   final int duration;
 // 时长（分钟）
+  @override
+  final String? geometry;
   final List<RoutePoint> _points;
-// 时长（分钟）
   @override
   List<RoutePoint> get points {
     if (_points is EqualUnmodifiableListView) return _points;
@@ -808,7 +935,7 @@ class _$TravelRouteImpl implements _TravelRoute {
 
   @override
   String toString() {
-    return 'TravelRoute(id: $id, fromLocationId: $fromLocationId, toLocationId: $toLocationId, distance: $distance, duration: $duration, points: $points)';
+    return 'TravelRoute(id: $id, fromLocationId: $fromLocationId, toLocationId: $toLocationId, distance: $distance, duration: $duration, geometry: $geometry, points: $points)';
   }
 
   @override
@@ -825,13 +952,22 @@ class _$TravelRouteImpl implements _TravelRoute {
                 other.distance == distance) &&
             (identical(other.duration, duration) ||
                 other.duration == duration) &&
+            (identical(other.geometry, geometry) ||
+                other.geometry == geometry) &&
             const DeepCollectionEquality().equals(other._points, _points));
   }
 
   @JsonKey(ignore: true)
   @override
-  int get hashCode => Object.hash(runtimeType, id, fromLocationId, toLocationId,
-      distance, duration, const DeepCollectionEquality().hash(_points));
+  int get hashCode => Object.hash(
+      runtimeType,
+      id,
+      fromLocationId,
+      toLocationId,
+      distance,
+      duration,
+      geometry,
+      const DeepCollectionEquality().hash(_points));
 
   @JsonKey(ignore: true)
   @override
@@ -854,6 +990,7 @@ abstract class _TravelRoute implements TravelRoute {
       required final String toLocationId,
       required final double distance,
       required final int duration,
+      final String? geometry,
       required final List<RoutePoint> points}) = _$TravelRouteImpl;
 
   factory _TravelRoute.fromJson(Map<String, dynamic> json) =
@@ -870,6 +1007,8 @@ abstract class _TravelRoute implements TravelRoute {
   @override // 距离（公里）
   int get duration;
   @override // 时长（分钟）
+  String? get geometry;
+  @override
   List<RoutePoint> get points;
   @override
   @JsonKey(ignore: true)
@@ -1030,6 +1169,363 @@ abstract class _RoutePoint implements RoutePoint {
   @override
   @JsonKey(ignore: true)
   _$$RoutePointImplCopyWith<_$RoutePointImpl> get copyWith =>
+      throw _privateConstructorUsedError;
+}
+
+PlanImage _$PlanImageFromJson(Map<String, dynamic> json) {
+  return _PlanImage.fromJson(json);
+}
+
+/// @nodoc
+mixin _$PlanImage {
+  String? get id => throw _privateConstructorUsedError;
+  String get url => throw _privateConstructorUsedError;
+  String? get relationType => throw _privateConstructorUsedError;
+  String? get locationId => throw _privateConstructorUsedError;
+  String? get title => throw _privateConstructorUsedError;
+  String? get mimeType => throw _privateConstructorUsedError;
+  int? get width => throw _privateConstructorUsedError;
+  int? get height => throw _privateConstructorUsedError;
+  String? get authorName => throw _privateConstructorUsedError;
+  String? get authorUri => throw _privateConstructorUsedError;
+  String? get authorPhotoUri => throw _privateConstructorUsedError;
+
+  Map<String, dynamic> toJson() => throw _privateConstructorUsedError;
+  @JsonKey(ignore: true)
+  $PlanImageCopyWith<PlanImage> get copyWith =>
+      throw _privateConstructorUsedError;
+}
+
+/// @nodoc
+abstract class $PlanImageCopyWith<$Res> {
+  factory $PlanImageCopyWith(PlanImage value, $Res Function(PlanImage) then) =
+      _$PlanImageCopyWithImpl<$Res, PlanImage>;
+  @useResult
+  $Res call(
+      {String? id,
+      String url,
+      String? relationType,
+      String? locationId,
+      String? title,
+      String? mimeType,
+      int? width,
+      int? height,
+      String? authorName,
+      String? authorUri,
+      String? authorPhotoUri});
+}
+
+/// @nodoc
+class _$PlanImageCopyWithImpl<$Res, $Val extends PlanImage>
+    implements $PlanImageCopyWith<$Res> {
+  _$PlanImageCopyWithImpl(this._value, this._then);
+
+  // ignore: unused_field
+  final $Val _value;
+  // ignore: unused_field
+  final $Res Function($Val) _then;
+
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({
+    Object? id = freezed,
+    Object? url = null,
+    Object? relationType = freezed,
+    Object? locationId = freezed,
+    Object? title = freezed,
+    Object? mimeType = freezed,
+    Object? width = freezed,
+    Object? height = freezed,
+    Object? authorName = freezed,
+    Object? authorUri = freezed,
+    Object? authorPhotoUri = freezed,
+  }) {
+    return _then(_value.copyWith(
+      id: freezed == id
+          ? _value.id
+          : id // ignore: cast_nullable_to_non_nullable
+              as String?,
+      url: null == url
+          ? _value.url
+          : url // ignore: cast_nullable_to_non_nullable
+              as String,
+      relationType: freezed == relationType
+          ? _value.relationType
+          : relationType // ignore: cast_nullable_to_non_nullable
+              as String?,
+      locationId: freezed == locationId
+          ? _value.locationId
+          : locationId // ignore: cast_nullable_to_non_nullable
+              as String?,
+      title: freezed == title
+          ? _value.title
+          : title // ignore: cast_nullable_to_non_nullable
+              as String?,
+      mimeType: freezed == mimeType
+          ? _value.mimeType
+          : mimeType // ignore: cast_nullable_to_non_nullable
+              as String?,
+      width: freezed == width
+          ? _value.width
+          : width // ignore: cast_nullable_to_non_nullable
+              as int?,
+      height: freezed == height
+          ? _value.height
+          : height // ignore: cast_nullable_to_non_nullable
+              as int?,
+      authorName: freezed == authorName
+          ? _value.authorName
+          : authorName // ignore: cast_nullable_to_non_nullable
+              as String?,
+      authorUri: freezed == authorUri
+          ? _value.authorUri
+          : authorUri // ignore: cast_nullable_to_non_nullable
+              as String?,
+      authorPhotoUri: freezed == authorPhotoUri
+          ? _value.authorPhotoUri
+          : authorPhotoUri // ignore: cast_nullable_to_non_nullable
+              as String?,
+    ) as $Val);
+  }
+}
+
+/// @nodoc
+abstract class _$$PlanImageImplCopyWith<$Res>
+    implements $PlanImageCopyWith<$Res> {
+  factory _$$PlanImageImplCopyWith(
+          _$PlanImageImpl value, $Res Function(_$PlanImageImpl) then) =
+      __$$PlanImageImplCopyWithImpl<$Res>;
+  @override
+  @useResult
+  $Res call(
+      {String? id,
+      String url,
+      String? relationType,
+      String? locationId,
+      String? title,
+      String? mimeType,
+      int? width,
+      int? height,
+      String? authorName,
+      String? authorUri,
+      String? authorPhotoUri});
+}
+
+/// @nodoc
+class __$$PlanImageImplCopyWithImpl<$Res>
+    extends _$PlanImageCopyWithImpl<$Res, _$PlanImageImpl>
+    implements _$$PlanImageImplCopyWith<$Res> {
+  __$$PlanImageImplCopyWithImpl(
+      _$PlanImageImpl _value, $Res Function(_$PlanImageImpl) _then)
+      : super(_value, _then);
+
+  @pragma('vm:prefer-inline')
+  @override
+  $Res call({
+    Object? id = freezed,
+    Object? url = null,
+    Object? relationType = freezed,
+    Object? locationId = freezed,
+    Object? title = freezed,
+    Object? mimeType = freezed,
+    Object? width = freezed,
+    Object? height = freezed,
+    Object? authorName = freezed,
+    Object? authorUri = freezed,
+    Object? authorPhotoUri = freezed,
+  }) {
+    return _then(_$PlanImageImpl(
+      id: freezed == id
+          ? _value.id
+          : id // ignore: cast_nullable_to_non_nullable
+              as String?,
+      url: null == url
+          ? _value.url
+          : url // ignore: cast_nullable_to_non_nullable
+              as String,
+      relationType: freezed == relationType
+          ? _value.relationType
+          : relationType // ignore: cast_nullable_to_non_nullable
+              as String?,
+      locationId: freezed == locationId
+          ? _value.locationId
+          : locationId // ignore: cast_nullable_to_non_nullable
+              as String?,
+      title: freezed == title
+          ? _value.title
+          : title // ignore: cast_nullable_to_non_nullable
+              as String?,
+      mimeType: freezed == mimeType
+          ? _value.mimeType
+          : mimeType // ignore: cast_nullable_to_non_nullable
+              as String?,
+      width: freezed == width
+          ? _value.width
+          : width // ignore: cast_nullable_to_non_nullable
+              as int?,
+      height: freezed == height
+          ? _value.height
+          : height // ignore: cast_nullable_to_non_nullable
+              as int?,
+      authorName: freezed == authorName
+          ? _value.authorName
+          : authorName // ignore: cast_nullable_to_non_nullable
+              as String?,
+      authorUri: freezed == authorUri
+          ? _value.authorUri
+          : authorUri // ignore: cast_nullable_to_non_nullable
+              as String?,
+      authorPhotoUri: freezed == authorPhotoUri
+          ? _value.authorPhotoUri
+          : authorPhotoUri // ignore: cast_nullable_to_non_nullable
+              as String?,
+    ));
+  }
+}
+
+/// @nodoc
+@JsonSerializable()
+class _$PlanImageImpl implements _PlanImage {
+  const _$PlanImageImpl(
+      {this.id,
+      required this.url,
+      this.relationType,
+      this.locationId,
+      this.title,
+      this.mimeType,
+      this.width,
+      this.height,
+      this.authorName,
+      this.authorUri,
+      this.authorPhotoUri});
+
+  factory _$PlanImageImpl.fromJson(Map<String, dynamic> json) =>
+      _$$PlanImageImplFromJson(json);
+
+  @override
+  final String? id;
+  @override
+  final String url;
+  @override
+  final String? relationType;
+  @override
+  final String? locationId;
+  @override
+  final String? title;
+  @override
+  final String? mimeType;
+  @override
+  final int? width;
+  @override
+  final int? height;
+  @override
+  final String? authorName;
+  @override
+  final String? authorUri;
+  @override
+  final String? authorPhotoUri;
+
+  @override
+  String toString() {
+    return 'PlanImage(id: $id, url: $url, relationType: $relationType, locationId: $locationId, title: $title, mimeType: $mimeType, width: $width, height: $height, authorName: $authorName, authorUri: $authorUri, authorPhotoUri: $authorPhotoUri)';
+  }
+
+  @override
+  bool operator ==(Object other) {
+    return identical(this, other) ||
+        (other.runtimeType == runtimeType &&
+            other is _$PlanImageImpl &&
+            (identical(other.id, id) || other.id == id) &&
+            (identical(other.url, url) || other.url == url) &&
+            (identical(other.relationType, relationType) ||
+                other.relationType == relationType) &&
+            (identical(other.locationId, locationId) ||
+                other.locationId == locationId) &&
+            (identical(other.title, title) || other.title == title) &&
+            (identical(other.mimeType, mimeType) ||
+                other.mimeType == mimeType) &&
+            (identical(other.width, width) || other.width == width) &&
+            (identical(other.height, height) || other.height == height) &&
+            (identical(other.authorName, authorName) ||
+                other.authorName == authorName) &&
+            (identical(other.authorUri, authorUri) ||
+                other.authorUri == authorUri) &&
+            (identical(other.authorPhotoUri, authorPhotoUri) ||
+                other.authorPhotoUri == authorPhotoUri));
+  }
+
+  @JsonKey(ignore: true)
+  @override
+  int get hashCode => Object.hash(
+      runtimeType,
+      id,
+      url,
+      relationType,
+      locationId,
+      title,
+      mimeType,
+      width,
+      height,
+      authorName,
+      authorUri,
+      authorPhotoUri);
+
+  @JsonKey(ignore: true)
+  @override
+  @pragma('vm:prefer-inline')
+  _$$PlanImageImplCopyWith<_$PlanImageImpl> get copyWith =>
+      __$$PlanImageImplCopyWithImpl<_$PlanImageImpl>(this, _$identity);
+
+  @override
+  Map<String, dynamic> toJson() {
+    return _$$PlanImageImplToJson(
+      this,
+    );
+  }
+}
+
+abstract class _PlanImage implements PlanImage {
+  const factory _PlanImage(
+      {final String? id,
+      required final String url,
+      final String? relationType,
+      final String? locationId,
+      final String? title,
+      final String? mimeType,
+      final int? width,
+      final int? height,
+      final String? authorName,
+      final String? authorUri,
+      final String? authorPhotoUri}) = _$PlanImageImpl;
+
+  factory _PlanImage.fromJson(Map<String, dynamic> json) =
+      _$PlanImageImpl.fromJson;
+
+  @override
+  String? get id;
+  @override
+  String get url;
+  @override
+  String? get relationType;
+  @override
+  String? get locationId;
+  @override
+  String? get title;
+  @override
+  String? get mimeType;
+  @override
+  int? get width;
+  @override
+  int? get height;
+  @override
+  String? get authorName;
+  @override
+  String? get authorUri;
+  @override
+  String? get authorPhotoUri;
+  @override
+  @JsonKey(ignore: true)
+  _$$PlanImageImplCopyWith<_$PlanImageImpl> get copyWith =>
       throw _privateConstructorUsedError;
 }
 

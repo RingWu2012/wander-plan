@@ -1,3 +1,4 @@
+import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../plan/domain/models/classic_plan.dart';
 import '../../data/repositories/classic_plan_repository.dart';
@@ -51,6 +52,35 @@ class ClassicPlanListState {
 
 const _kPageSize = 10;
 
+bool _isNetworkUnavailable(Object error) {
+  if (error is DioException) {
+    return switch (error.type) {
+      DioExceptionType.connectionTimeout ||
+      DioExceptionType.sendTimeout ||
+      DioExceptionType.receiveTimeout ||
+      DioExceptionType.connectionError =>
+        true,
+      DioExceptionType.unknown =>
+        (error.message ?? '').toLowerCase().contains('xmlhttprequest'),
+      _ => false,
+    };
+  }
+
+  final message = error.toString().toLowerCase();
+  return message.contains('socketexception') ||
+      message.contains('failed host lookup') ||
+      message.contains('network is unreachable') ||
+      message.contains('connection refused') ||
+      message.contains('xmlhttprequest');
+}
+
+String _friendlyErrorMessage(String action, Object error) {
+  if (_isNetworkUnavailable(error)) {
+    return '当前网络不可用，请稍后再试';
+  }
+  return '$action失败，请稍后再试';
+}
+
 class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
   ClassicPlanListNotifier(this._repo) : super(const ClassicPlanListState()) {
     loadFirstPage();
@@ -70,11 +100,14 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
         isLoading: false,
         currentPage: 1,
         hasMore: plans.length >= _kPageSize,
+        clearError: true,
       );
     } catch (e) {
+      final hasPlans = state.plans.isNotEmpty;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: '加载失败：$e',
+        clearError: hasPlans,
+        errorMessage: hasPlans ? null : _friendlyErrorMessage('加载', e),
       );
     }
   }
@@ -90,11 +123,14 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
         isLoading: false,
         currentPage: 1,
         hasMore: plans.length >= _kPageSize,
+        clearError: true,
       );
     } catch (e) {
+      final hasPlans = state.plans.isNotEmpty;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: '刷新失败：$e',
+        clearError: hasPlans,
+        errorMessage: hasPlans ? null : _friendlyErrorMessage('刷新', e),
       );
     }
   }
@@ -112,11 +148,14 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
         isLoadingMore: false,
         currentPage: nextPage,
         hasMore: more.length >= _kPageSize,
+        clearError: true,
       );
     } catch (e) {
+      final hasPlans = state.plans.isNotEmpty;
       state = state.copyWith(
         isLoadingMore: false,
-        errorMessage: '加载更多失败：$e',
+        clearError: hasPlans,
+        errorMessage: hasPlans ? null : _friendlyErrorMessage('加载更多', e),
       );
     }
   }

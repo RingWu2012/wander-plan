@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/constants/app_constants.dart';
+import 'core/database/isar_service.dart';
+import 'core/services/network_diagnostics_service.dart';
+import 'core/services/deep_link_service.dart';
+import 'core/services/notification_service.dart';
+import 'core/services/pocketbase_service.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/theme_provider.dart';
 import 'core/widgets/main_scaffold.dart';
-import 'core/database/isar_service.dart';
-import 'core/services/pmtiles_cache_service.dart';
-import 'core/services/pocketbase_service.dart';
-import 'core/services/notification_service.dart';
-import 'core/services/deep_link_service.dart';
-import 'core/services/network_diagnostics_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,10 +18,6 @@ void main() async {
 
   // 初始化本地数据库
   await IsarService.instance.init();
-
-  // 初始化 PMTiles 缓存服务
-  await PmtilesCacheService.instance.init();
-  PmtilesCacheService.instance.prefetchInBackground();
 
   // 初始化 PocketBase（自动设备登录）
   await PocketBaseService.instance.init();
@@ -45,11 +40,27 @@ void main() async {
   );
 }
 
-class MyApp extends ConsumerWidget {
+class MyApp extends ConsumerStatefulWidget {
   const MyApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends ConsumerState<MyApp> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.listenManual(appThemeModeProvider, (_, next) {
+        syncPlatformThemeMode(next);
+      });
+      syncPlatformThemeMode(ref.read(appThemeModeProvider));
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final themeMode = ref.watch(flutterThemeModeProvider);
     return MaterialApp(
       title: AppConstants.appName,

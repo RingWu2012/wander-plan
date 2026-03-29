@@ -34,22 +34,48 @@ class ClassicPlanRepository {
     }
 
     // 2. 网络请求
-    debugPrint('[ClassicPlanRepo] fetching page=$page from API');
-    final result = await apiService.getClassicPlans(
-      page: page,
-      pageSize: pageSize,
-    );
+    try {
+      debugPrint('[ClassicPlanRepo] fetching page=$page from API');
+      final result = await apiService.getClassicPlans(
+        page: page,
+        pageSize: pageSize,
+      );
 
-    // 3. 写入缓存
-    await _writeCache(page, result.items);
-    return result.items;
+      // 3. 写入缓存
+      await _writeCache(page, result.items);
+      return result.items;
+    } catch (error) {
+      final staleCache = await _readCache(page, allowStale: true);
+      if (staleCache != null) {
+        debugPrint(
+          '[ClassicPlanRepo] network failed, fallback to stale cache page=$page error=$error',
+        );
+        return staleCache;
+      }
+      rethrow;
+    }
   }
 
   // ── 强制刷新（清掉所有缓存后重新拉取第1页）──────────────────
 
   Future<List<ClassicPlan>> refresh({int pageSize = 10}) async {
-    await isar.writeTxn(() => isar.isarClassicPlans.clear());
-    return getPage(1, pageSize: pageSize);
+    try {
+      final result = await apiService.getClassicPlans(
+        page: 1,
+        pageSize: pageSize,
+      );
+      await _writeCache(1, result.items);
+      return result.items;
+    } catch (error) {
+      final staleCache = await _readCache(1, allowStale: true);
+      if (staleCache != null) {
+        debugPrint(
+          '[ClassicPlanRepo] refresh failed, keeping cached page=1 error=$error',
+        );
+        return staleCache;
+      }
+      rethrow;
+    }
   }
 
   // ── 获取详情（网络优先，失败回退缓存/传入值）──────────────────
@@ -144,7 +170,8 @@ class ClassicPlanRepository {
 
   // ── 私有：读缓存 ──────────────────────────────────────────────
 
-  Future<List<ClassicPlan>?> _readCache(int page) async {
+  Future<List<ClassicPlan>?> _readCache(int page,
+      {bool allowStale = false}) async {
     final entries =
         await isar.isarClassicPlans.where().pageNumEqualTo(page).findAll();
     if (entries.isEmpty) return null;
@@ -152,7 +179,7 @@ class ClassicPlanRepository {
     final now = DateTime.now();
     final allFresh = entries.every(
         (e) => e.cachedAt != null && now.difference(e.cachedAt!) < _kCacheTtl);
-    if (!allFresh) return null;
+    if (!allowStale && !allFresh) return null;
 
     try {
       return entries
