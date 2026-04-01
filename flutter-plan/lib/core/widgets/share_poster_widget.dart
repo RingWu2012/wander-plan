@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'dart:ui' as ui;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -69,16 +70,7 @@ class SharePosterWidget extends StatelessWidget {
                 ),
               )
             else
-              Container(
-                height: 200,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.05),
-                ),
-                child: const Center(
-                  child: Icon(Icons.map_outlined,
-                      size: 60, color: Colors.white38),
-                ),
-              ),
+              _PosterRoutePreview(plan: plan),
 
             // ── 内容区 ─────────────────────────────────────────
             Padding(
@@ -144,12 +136,15 @@ class SharePosterWidget extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
+                        const Row(
                           children: [
-                            const Icon(Icons.explore,
-                                color: Color(0xFF4FC3F7), size: 18),
-                            const SizedBox(width: 6),
-                            const Text(
+                            Icon(
+                              Icons.explore,
+                              color: Color(0xFF4FC3F7),
+                              size: 18,
+                            ),
+                            SizedBox(width: 6),
+                            Text(
                               'WanderPlan',
                               style: TextStyle(
                                 color: Color(0xFF4FC3F7),
@@ -223,8 +218,7 @@ class SharePosterWidget extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         ...days.map((d) {
-          final names =
-              d.locationIds.map((id) => locMap[id] ?? id).join(' → ');
+          final names = d.locationIds.map((id) => locMap[id] ?? id).join(' → ');
           return Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Row(
@@ -279,21 +273,23 @@ class SharePosterWidget extends StatelessWidget {
       spacing: 8,
       runSpacing: 6,
       children: locs
-          .map((l) => Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.15)),
+          .map(
+            (l) => Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: Colors.white.withValues(alpha: 0.15)),
+              ),
+              child: Text(
+                l.name,
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
                 ),
-                child: Text(
-                  l.name,
-                  style:
-                      const TextStyle(color: Colors.white70, fontSize: 12),
-                ),
-              ))
+              ),
+            ),
+          )
           .toList(),
     );
   }
@@ -315,11 +311,255 @@ class _InfoChip extends StatelessWidget {
       children: [
         Icon(icon, color: Colors.white54, size: 13),
         const SizedBox(width: 4),
-        Text(label,
-            style: const TextStyle(color: Colors.white54, fontSize: 12)),
+        Text(
+          label,
+          style: const TextStyle(color: Colors.white54, fontSize: 12),
+        ),
       ],
     );
   }
+}
+
+class _PosterRoutePreview extends StatelessWidget {
+  const _PosterRoutePreview({required this.plan});
+
+  final TravelPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final points = _routePreviewPoints(plan);
+    return Container(
+      height: 200,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF13263E), Color(0xFF0F3658), Color(0xFF0A1A2D)],
+        ),
+      ),
+      child: CustomPaint(
+        painter: _PosterRoutePainter(points: points),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: const Text(
+                  'Route Snapshot',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.4,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              Text(
+                points.length >= 2 ? '自动生成路线预览' : '已保存地点预览',
+                style: const TextStyle(
+                  color: Colors.white70,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PosterRoutePainter extends CustomPainter {
+  const _PosterRoutePainter({required this.points});
+
+  final List<_RoutePreviewPoint> points;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.05)
+      ..strokeWidth = 1;
+    for (int i = 1; i < 6; i++) {
+      final dx = size.width * i / 6;
+      final dy = size.height * i / 6;
+      canvas.drawLine(Offset(dx, 0), Offset(dx, size.height), gridPaint);
+      canvas.drawLine(Offset(0, dy), Offset(size.width, dy), gridPaint);
+    }
+
+    if (points.isEmpty) {
+      final textPainter = TextPainter(
+        text: const TextSpan(
+          text: '暂无路线数据',
+          style: TextStyle(
+            color: Colors.white54,
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      textPainter.paint(
+        canvas,
+        Offset(
+          (size.width - textPainter.width) / 2,
+          (size.height - textPainter.height) / 2,
+        ),
+      );
+      return;
+    }
+
+    final mapped = _mapPoints(points, size);
+    if (mapped.length >= 2) {
+      final shadowPath = Path()..moveTo(mapped.first.dx, mapped.first.dy);
+      for (final point in mapped.skip(1)) {
+        shadowPath.lineTo(point.dx, point.dy);
+      }
+      canvas.drawPath(
+        shadowPath.shift(const Offset(0, 3)),
+        Paint()
+          ..color = const Color(0xFF02101F).withValues(alpha: 0.28)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 12
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      canvas.drawPath(
+        shadowPath,
+        Paint()
+          ..shader = const LinearGradient(
+            colors: [Color(0xFF6BDEFF), Color(0xFF4C83FF), Color(0xFF9A7BFF)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ).createShader(Offset.zero & size)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 7
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    for (int i = 0; i < mapped.length; i++) {
+      final point = mapped[i];
+      final isStart = i == 0;
+      final isEnd = i == mapped.length - 1;
+      final fillColor = isStart
+          ? const Color(0xFF4BD6A8)
+          : isEnd
+              ? const Color(0xFFFFC857)
+              : const Color(0xFF72C7FF);
+      canvas.drawCircle(
+        point,
+        11,
+        Paint()..color = Colors.white.withValues(alpha: 0.9),
+      );
+      canvas.drawCircle(point, 7.2, Paint()..color = fillColor);
+
+      final labelPainter = TextPainter(
+        text: TextSpan(
+          text: '${i + 1}',
+          style: const TextStyle(
+            color: Color(0xFF09233D),
+            fontSize: 9,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      labelPainter.paint(
+        canvas,
+        Offset(
+          point.dx - labelPainter.width / 2,
+          point.dy - labelPainter.height / 2,
+        ),
+      );
+    }
+  }
+
+  List<Offset> _mapPoints(List<_RoutePreviewPoint> points, Size size) {
+    if (points.length == 1) {
+      return [Offset(size.width / 2, size.height / 2)];
+    }
+
+    final minLon = points.map((p) => p.longitude).reduce(math.min);
+    final maxLon = points.map((p) => p.longitude).reduce(math.max);
+    final minLat = points.map((p) => p.latitude).reduce(math.min);
+    final maxLat = points.map((p) => p.latitude).reduce(math.max);
+    final lonSpan = math.max(maxLon - minLon, 0.0001);
+    final latSpan = math.max(maxLat - minLat, 0.0001);
+    const padding = 24.0;
+    final width = math.max(size.width - padding * 2, 1);
+    final height = math.max(size.height - padding * 2, 1);
+
+    return points.map((point) {
+      final x = padding + ((point.longitude - minLon) / lonSpan) * width;
+      final y = padding + (1 - (point.latitude - minLat) / latSpan) * height;
+      return Offset(x, y);
+    }).toList(growable: false);
+  }
+
+  @override
+  bool shouldRepaint(covariant _PosterRoutePainter oldDelegate) {
+    return oldDelegate.points != points;
+  }
+}
+
+class _RoutePreviewPoint {
+  const _RoutePreviewPoint({
+    required this.latitude,
+    required this.longitude,
+  });
+
+  final double latitude;
+  final double longitude;
+}
+
+List<_RoutePreviewPoint> _routePreviewPoints(TravelPlan plan) {
+  final activeLocations = plan.locations
+      .where((location) => !location.isDeleted)
+      .toList(growable: false);
+  if (activeLocations.isEmpty) return const [];
+
+  final locationById = {
+    for (final location in activeLocations) location.id: location,
+  };
+  final orderedIds = <String>[];
+  for (final day in plan.dailyItineraries.toList()
+    ..sort((a, b) => a.day.compareTo(b.day))) {
+    for (final locationId in day.locationIds) {
+      if (locationById.containsKey(locationId) &&
+          !orderedIds.contains(locationId)) {
+        orderedIds.add(locationId);
+      }
+    }
+  }
+
+  final remaining = activeLocations.toList()
+    ..sort((a, b) => (a.order ?? 1 << 20).compareTo(b.order ?? 1 << 20));
+  for (final location in remaining) {
+    if (!orderedIds.contains(location.id)) {
+      orderedIds.add(location.id);
+    }
+  }
+
+  return orderedIds
+      .map((locationId) => locationById[locationId])
+      .whereType<TravelLocation>()
+      .map(
+        (location) => _RoutePreviewPoint(
+          latitude: location.latitude,
+          longitude: location.longitude,
+        ),
+      )
+      .toList(growable: false);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -342,12 +582,20 @@ class PosterCapture {
     double pixelRatio = 3.0,
   }) async {
     try {
-      final boundary = repaintKey.currentContext?.findRenderObject()
-          as RenderRepaintBoundary?;
-      if (boundary == null) return null;
+      RenderRepaintBoundary? boundary;
+      for (int attempt = 0; attempt < 4; attempt++) {
+        await WidgetsBinding.instance.endOfFrame;
+        final renderObject = repaintKey.currentContext?.findRenderObject();
+        boundary = renderObject as RenderRepaintBoundary?;
+        if (boundary == null) continue;
+        if (!boundary.debugNeedsPaint && boundary.size.longestSide > 0) {
+          break;
+        }
+      }
+      if (boundary == null || boundary.size.longestSide <= 0) return null;
+
       final image = await boundary.toImage(pixelRatio: pixelRatio);
-      final byteData =
-          await image.toByteData(format: ui.ImageByteFormat.png);
+      final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
       return byteData?.buffer.asUint8List();
     } catch (e) {
       debugPrint('[PosterCapture] 截图失败: $e');

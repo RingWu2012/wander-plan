@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_plan/core/config/app_env.dart';
+import '../../../plan/domain/models/travel_plan.dart';
 
 // ─────────────────────────────────────────────────────────────
 // 确定性渐变色 & Emoji（由计划 ID hash 映射，保证每次一致）
@@ -91,8 +92,8 @@ String? resolveClassicPlanCoverUrl(String? coverImage, {String? fallback}) {
     port: sourceUri.hasPort
         ? sourceUri.port
         : apiBaseUri.hasPort
-        ? apiBaseUri.port
-        : null,
+            ? apiBaseUri.port
+            : null,
     path: sourceUri.path,
     query: sourceUri.hasQuery ? sourceUri.query : null,
     fragment: sourceUri.hasFragment ? sourceUri.fragment : null,
@@ -131,4 +132,37 @@ String? _firstNonBlank(String? primary, String? fallback) {
     return fallback.trim();
   }
   return null;
+}
+
+String effectiveRouteType(TravelPlan plan) {
+  final raw = plan.routeType?.trim().toLowerCase();
+  if (raw == 'loop' || raw == 'point_to_point') {
+    return raw!;
+  }
+
+  final orderedPlaceIds = plan.orderedPlaceIds;
+  if (orderedPlaceIds.length >= 2 &&
+      orderedPlaceIds.first.trim().isNotEmpty &&
+      orderedPlaceIds.first == orderedPlaceIds.last) {
+    return 'loop';
+  }
+
+  if (plan.routes.isNotEmpty) {
+    final first = plan.routes.first;
+    final last = plan.routes.last;
+    if (first.fromLocationId.trim().isNotEmpty &&
+        first.fromLocationId == last.toLocationId) {
+      return 'loop';
+    }
+  }
+
+  return 'point_to_point';
+}
+
+String routeTypeLabel(String routeType) {
+  return routeType == 'loop' ? '环线' : '单程';
+}
+
+IconData routeTypeIcon(String routeType) {
+  return routeType == 'loop' ? Icons.sync_rounded : Icons.trending_flat_rounded;
 }

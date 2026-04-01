@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:isar/isar.dart';
@@ -50,6 +52,38 @@ class RoutePlanResult {
   final VroomResponse? vroomResponse;
   final String? errorMessage;
   bool get isSuccess => vroomResponse != null;
+}
+
+class PlanUpsertRequest {
+  const PlanUpsertRequest({
+    required this.plan,
+    required this.syncToPocketBase,
+    this.savedPlanId,
+    this.queryKeyword,
+    this.vroomResponse,
+    this.editorMeta,
+  });
+
+  final TravelPlan plan;
+  final bool syncToPocketBase;
+  final int? savedPlanId;
+  final String? queryKeyword;
+  final VroomResponse? vroomResponse;
+  final Map<String, dynamic>? editorMeta;
+}
+
+class PlanUpsertResult {
+  const PlanUpsertResult({
+    required this.success,
+    this.savedPlanId,
+    this.createdNew = false,
+    this.syncedToPocketBase = false,
+  });
+
+  final bool success;
+  final int? savedPlanId;
+  final bool createdNew;
+  final bool syncedToPocketBase;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -142,6 +176,7 @@ class PlanRepository {
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       title: locations.map((l) => l.name).join(' → '),
       userId: 'local',
+      routeType: vroom.routeType,
       locations: locations,
       routes: [],
       dailyItineraries: dailyItineraries,
@@ -153,13 +188,18 @@ class PlanRepository {
 
   // ── 保存用户计划 ──────────────────────────────────────────
 
-  Future<bool> saveUserPlan({
-    required TravelPlan plan,
-    required String queryKeyword,
-    VroomResponse? vroomResponse,
-    Map<String, dynamic>? editorMeta,
-    bool syncToPocketBase = true,
-  }) async {
+  Future<PlanUpsertResult> upsertPlan(
+    PlanUpsertRequest request,
+  ) async {
+    final plan = request.plan;
+    final queryKeyword = request.queryKeyword?.trim().isNotEmpty == true
+        ? request.queryKeyword!.trim()
+        : _defaultQueryKeyword(plan);
+    final placeSignatureMd5 = _placeSignatureMd5ForPlan(plan);
+    final vroomResponse = request.vroomResponse;
+    final editorMeta = request.editorMeta;
+    final syncToPocketBase = request.syncToPocketBase;
+    final existingPlanId = request.savedPlanId;
     final planForStorage = _sanitizePlanForStorage(plan);
     final now = DateTime.now();
     final locationsJson = jsonEncode(
@@ -185,25 +225,31 @@ class PlanRepository {
     );
 
     late int savedPlanId;
+    var createdNew = false;
     await isar.writeTxn(() async {
-      // 写入 UserPlan
-      savedPlanId = await isar.userPlans.put(
-        UserPlan()
-          ..title = planForStorage.title
-          ..userId = planForStorage.userId
-          ..queryKeyword = queryKeyword
-          ..locationsJson = locationsJson
-          ..routesJson = routesJson
-          ..dailyItinerariesJson = dailyItinerariesJson
-          ..travelMode = planForStorage.travelMode
-          ..createdAt = now
-          ..updatedAt = now,
-      );
+      final existing = existingPlanId == null
+          ? null
+          : await isar.userPlans.get(existingPlanId);
+      final entity = existing ?? UserPlan();
+      createdNew = existing == null;
 
-      // 写入 IsarTravelPlan 缓存
+      entity
+        ..title = planForStorage.title
+        ..userId = planForStorage.userId
+        ..queryKeyword = queryKeyword
+        ..locationsJson = locationsJson
+        ..placeSignatureMd5 = placeSignatureMd5
+        ..routesJson = routesJson
+        ..dailyItinerariesJson = dailyItinerariesJson
+        ..travelMode = planForStorage.travelMode
+        ..createdAt = existing?.createdAt ?? now
+        ..updatedAt = now;
+
+      savedPlanId = await isar.userPlans.put(entity);
+
       await isar.isarTravelPlans.put(
         IsarTravelPlan()
-          ..remoteId = planForStorage.id
+          ..remoteId = savedPlanId.toString()
           ..title = planForStorage.title
           ..keyword = queryKeyword
           ..placeNames = planForStorage.locations.map((l) => l.name).toList()
@@ -211,7 +257,6 @@ class PlanRepository {
           ..cachedAt = DateTime.now(),
       );
 
-      // 写入 GeoInfo
       for (final loc in planForStorage.locations) {
         await isar.geoInfos.put(
           GeoInfo()
@@ -226,7 +271,67 @@ class PlanRepository {
     if (syncToPocketBase) {
       unawaited(syncPlan(savedPlanId));
     }
-    return true;
+    return PlanUpsertResult(
+      success: true,
+      savedPlanId: savedPlanId,
+      createdNew: createdNew,
+      syncedToPocketBase: syncToPocketBase,
+    );
+  }
+
+  String _defaultQueryKeyword(TravelPlan plan) {
+    final names = plan.locations
+        .where((location) => !location.isDeleted)
+        .map((location) => location.name.trim())
+        .where((name) => name.isNotEmpty)
+        .toList(growable: false);
+    if (names.isNotEmpty) return names.join(' ');
+    return plan.title.trim();
+  }
+
+  String _placeSignatureMd5ForPlan(TravelPlan plan) {
+    final parts = plan.locations
+        .where((location) => !location.isDeleted)
+        .map(
+          (location) =>
+              '${location.name.trim().toLowerCase()}@${location.latitude.toStringAsFixed(6)},${location.longitude.toStringAsFixed(6)}',
+        )
+        .toList(growable: false)
+      ..sort();
+    return md5.convert(utf8.encode(parts.join('|'))).toString();
+  }
+
+  Future<int?> findSavedPlanIdByPlaceSignature(String placeSignatureMd5) async {
+    final normalized = placeSignatureMd5.trim();
+    if (normalized.isEmpty) return null;
+    final indexedMatch = await isar.userPlans
+        .filter()
+        .placeSignatureMd5EqualTo(normalized)
+        .findFirst();
+    if (indexedMatch != null) return indexedMatch.id;
+
+    final plans = await isar.userPlans.where().findAll();
+    for (final plan in plans) {
+      final existingSignature = plan.placeSignatureMd5.trim();
+      if (existingSignature == normalized) {
+        return plan.id;
+      }
+      if (existingSignature.isNotEmpty) {
+        continue;
+      }
+      final derived = _placeSignatureMd5FromLocationsJson(plan.locationsJson);
+      if (derived == null) {
+        continue;
+      }
+      if (derived == normalized) {
+        await isar.writeTxn(() async {
+          plan.placeSignatureMd5 = derived;
+          await isar.userPlans.put(plan);
+        });
+        return plan.id;
+      }
+    }
+    return null;
   }
 
   // ── 读取所有用户计划 ──────────────────────────────────────
@@ -530,6 +635,7 @@ class PlanRepository {
         id: u.id.toString(),
         title: u.title,
         userId: u.userId,
+        routeType: _readStoredRouteType(u.routesJson),
         locations: locs,
         routes: [],
         dailyItineraries: daily,
@@ -547,6 +653,55 @@ class PlanRepository {
         dailyItineraries: [],
       );
     }
+  }
+
+  String? _placeSignatureMd5FromLocationsJson(String locationsJson) {
+    try {
+      final raw = jsonDecode(locationsJson);
+      if (raw is! List) return null;
+      final parts = raw
+          .whereType<Map>()
+          .where((item) => item['isDeleted'] != true)
+          .map((item) {
+            final name = '${item['name'] ?? ''}'.trim().toLowerCase();
+            final lat = ((item['lat'] as num?) ?? (item['latitude'] as num?))
+                ?.toDouble();
+            final lon = ((item['lon'] as num?) ?? (item['longitude'] as num?))
+                ?.toDouble();
+            if (name.isEmpty || lat == null || lon == null) {
+              return null;
+            }
+            return '$name@${lat.toStringAsFixed(6)},${lon.toStringAsFixed(6)}';
+          })
+          .whereType<String>()
+          .toList(growable: false)
+        ..sort();
+      if (parts.isEmpty) return null;
+      return md5.convert(utf8.encode(parts.join('|'))).toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String? _readStoredRouteType(String routesJson) {
+    try {
+      final decoded = jsonDecode(routesJson);
+      if (decoded is! Map) return null;
+      final vroom = decoded['vroom'];
+      if (vroom is Map<String, dynamic>) {
+        final routeType = vroom['routeType'];
+        return routeType is String && routeType.trim().isNotEmpty
+            ? routeType.trim()
+            : null;
+      }
+      if (vroom is Map) {
+        final routeType = vroom['routeType'];
+        return routeType is String && routeType.trim().isNotEmpty
+            ? routeType.trim()
+            : null;
+      }
+    } catch (_) {}
+    return null;
   }
 
   static Map<String, dynamic> _travelPlanToJson(TravelPlan plan) {
@@ -593,9 +748,11 @@ class PlanRepository {
         .where((itinerary) => itinerary.locationIds.isNotEmpty)
         .toList(growable: false);
     final routes = plan.routes
-        .where((route) =>
-            activeIds.contains(route.fromLocationId) &&
-            activeIds.contains(route.toLocationId))
+        .where(
+          (route) =>
+              activeIds.contains(route.fromLocationId) &&
+              activeIds.contains(route.toLocationId),
+        )
         .toList(growable: false);
     return plan.copyWith(
       locations: activeLocations,

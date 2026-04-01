@@ -270,6 +270,7 @@ class VroomResponse {
     required this.routes,
     this.unassigned = const [],
     this.computingTimes,
+    this.routeType,
     this.order = const [],
     this.dailyItineraries = const [],
     this.totalDurationHours,
@@ -280,6 +281,7 @@ class VroomResponse {
   final List<VroomRoute> routes;
   final List<int> unassigned; // 无法安排的 job id 列表
   final Map<String, int>? computingTimes;
+  final String? routeType;
   final List<String> order; // 新接口：全局地点顺序
   final List<VroomDailyItinerary> dailyItineraries; // 新接口：按天行程
   final double? totalDurationHours; // 新接口：总时长（小时）
@@ -314,6 +316,7 @@ class VroomResponse {
           .where((id) => id > 0)
           .toList(),
       computingTimes: computingTimesRaw?.map((k, v) => MapEntry(k, v as int)),
+      routeType: json['routeType'] as String?,
       order: (json['order'] as List? ?? []).map((e) => '$e').toList(),
       dailyItineraries: dailyItineraries,
       totalDurationHours: json['totalDuration'] == null
@@ -330,6 +333,7 @@ class VroomResponse {
         'routes': routes.map((r) => r.toJson()).toList(),
         'unassigned': unassigned.map((id) => {'id': id}).toList(),
         if (computingTimes != null) 'computing_times': computingTimes,
+        if (routeType != null) 'routeType': routeType,
         if (order.isNotEmpty) 'order': order,
         if (dailyItineraries.isNotEmpty)
           'dailyItineraries': dailyItineraries.map((d) => d.toJson()).toList(),

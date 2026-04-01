@@ -10,10 +10,13 @@ class TravelPlan with _$TravelPlan {
     required String id,
     required String title,
     required String userId,
+    String? routeType,
     required List<TravelLocation> locations,
     required List<TravelRoute> routes,
     required List<DailyItinerary> dailyItineraries,
     @Default('moderate') String travelMode, // relaxed, moderate, intensive
+    String? routeRevision,
+    @Default(<String>[]) List<String> orderedPlaceIds,
     String? coverImage,
     String? overviewGeometry,
     @Default(<PlanImage>[]) List<PlanImage> galleryImages,

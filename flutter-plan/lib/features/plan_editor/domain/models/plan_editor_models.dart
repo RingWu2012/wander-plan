@@ -92,6 +92,8 @@ class ServerSnapshot {
     required this.revision,
     required this.title,
     required this.travelMode,
+    required this.routeRevision,
+    required this.overviewGeometry,
     required this.places,
     required this.orderPlaceIds,
     required this.dailyPlans,
@@ -104,6 +106,8 @@ class ServerSnapshot {
   final int revision;
   final String title;
   final String travelMode;
+  final String? routeRevision;
+  final String? overviewGeometry;
   final List<ServerPlace> places;
   final List<String> orderPlaceIds;
   final List<ServerDayPlan> dailyPlans;
@@ -160,7 +164,37 @@ class ServerSnapshot {
 
     final orderFromApi = mapNamesToIds(vroomResponse?.order ?? const []);
     final defaultOrder = places.map((e) => e.id).toList();
-    final order = orderFromApi.isEmpty ? defaultOrder : orderFromApi;
+    final placeIdSet = {for (final p in places) p.id};
+    final orderFromPlan = <String>[
+      ...plan.orderedPlaceIds.where(placeIdSet.contains),
+      ...defaultOrder.where((id) => !plan.orderedPlaceIds.contains(id)),
+    ];
+
+    List<String> deriveOrderFromItineraries() {
+      if (plan.dailyItineraries.isEmpty) return defaultOrder;
+      final result = <String>[];
+      final seen = <String>{};
+      final sortedDays = plan.dailyItineraries.toList()
+        ..sort((a, b) => a.day.compareTo(b.day));
+      for (final day in sortedDays) {
+        for (final locId in day.locationIds) {
+          if (placeIdSet.contains(locId) && seen.add(locId)) {
+            result.add(locId);
+          }
+        }
+      }
+      // 追加在日程中未出现的地点
+      for (final id in defaultOrder) {
+        if (seen.add(id)) result.add(id);
+      }
+      return result;
+    }
+
+    final order = orderFromApi.isNotEmpty
+        ? orderFromApi
+        : orderFromPlan.isNotEmpty
+            ? orderFromPlan
+            : deriveOrderFromItineraries();
 
     final dayPlans = <ServerDayPlan>[];
     if (vroomResponse != null && vroomResponse.dailyItineraries.isNotEmpty) {
@@ -206,11 +240,11 @@ class ServerSnapshot {
     }
 
     final placeByName = <String, ServerPlace>{
-      for (final p in places) p.name: p
+      for (final p in places) p.name: p,
     };
     final routeLegs = <ServerRouteLeg>[];
 
-    if (vroomResponse != null) {
+    if (vroomResponse != null && vroomResponse.routes.isNotEmpty) {
       for (final route in vroomResponse.routes) {
         final day = route.vehicleId;
         for (final leg in route.legs) {
@@ -231,7 +265,8 @@ class ServerSnapshot {
           );
         }
       }
-    } else if (plan.routes.isNotEmpty) {
+    }
+    if (routeLegs.isEmpty && plan.routes.isNotEmpty) {
       final placeById = {for (final p in places) p.id: p};
       for (final route in plan.routes) {
         final fromPlace = placeById[route.fromLocationId];
@@ -240,7 +275,10 @@ class ServerSnapshot {
         routeLegs.add(
           ServerRouteLeg(
             day: _dayForRoute(
-                route.id, plan.dailyItineraries, route.fromLocationId),
+              route.id,
+              plan.dailyItineraries,
+              route.fromLocationId,
+            ),
             fromId: fromPlace.id,
             toId: toPlace.id,
             fromName: fromPlace.name,
@@ -263,6 +301,11 @@ class ServerSnapshot {
       revision: revision,
       title: plan.title,
       travelMode: plan.travelMode,
+      routeRevision: plan.routeRevision,
+      overviewGeometry:
+          (vroomResponse?.overviewGeometry ?? '').trim().isNotEmpty
+              ? vroomResponse?.overviewGeometry
+              : plan.overviewGeometry,
       places: places,
       orderPlaceIds: order,
       dailyPlans: dayPlans,
@@ -624,6 +667,9 @@ class PlanEditorTransform {
     return base.copyWith(
       locations: locations,
       dailyItineraries: daily,
+      orderedPlaceIds: List<String>.from(draft.placeOrder),
+      routeRevision: snapshot.routeRevision,
+      overviewGeometry: snapshot.overviewGeometry,
     );
   }
 
@@ -675,6 +721,7 @@ class PlanEditorTransform {
       order: draft.placeOrder
           .map((id) => snapshot.placeById[id]?.name ?? id)
           .toList(growable: false),
+      overviewGeometry: snapshot.overviewGeometry,
       dailyItineraries: days
           .map(
             (day) => VroomDailyItinerary(

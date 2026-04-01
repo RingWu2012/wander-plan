@@ -8,6 +8,7 @@ import '../../../../core/widgets/main_scaffold.dart';
 import '../../../feedback/presentation/pages/feedback_page.dart';
 import '../../../home/data/repositories/plan_repository.dart';
 import '../../../home/presentation/providers/plan_query_provider.dart';
+import '../../../plan/domain/models/plan_handle.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
 import '../../../plan/domain/models/travel_plan.dart';
 import '../../../plan_editor/data/plan_workspace_service.dart';
@@ -18,10 +19,12 @@ import '../widgets/plan_share_sheet.dart';
 TravelPlan _buildStoredPlan(SavedPlanEntry e) {
   final locs = e.parseLocations;
   final dailyRaw = e.parseDailyItineraries;
+  final vroom = _buildStoredVroom(e);
   return TravelPlan(
     id: e.id.toString(),
     title: e.title,
     userId: 'local',
+    routeType: vroom?.routeType,
     locations: locs.asMap().entries.map((ev) {
       final m = ev.value;
       return TravelLocation(
@@ -72,6 +75,16 @@ VroomResponse? _resolveVroom(SavedPlanEntry e, PlanQueryState queryState) {
     return queryState.vroomResponse;
   }
   return _buildStoredVroom(e);
+}
+
+Map<String, dynamic>? _savedPlanEditorMeta(SavedPlanEntry entry) {
+  final meta = entry.parseEditorMeta;
+  if (meta == null) return null;
+  return {
+    ...meta,
+  }
+    ..remove('savedPlanId')
+    ..remove('lastSavedPlaceSignature');
 }
 
 class ProfilePage extends ConsumerWidget {
@@ -410,10 +423,13 @@ class _PlanCard extends ConsumerWidget {
       ref.read(planQueryProvider.notifier).loadPlan(
             plan,
             vroomResponse: vroom,
-            editorMeta: entry.parseEditorMeta,
-            draftId: 'saved:${entry.id}',
-            sourceType: 'saved',
-            sourcePlanId: '${entry.id}',
+            editorMeta: _savedPlanEditorMeta(entry),
+            handle: PlanHandle(
+              draftId: 'saved:${entry.id}',
+              origin: PlanOrigin.saved,
+              sourcePlanId: '${entry.id}',
+              savedPlanId: entry.id,
+            ),
           ),
     );
     ref.read(bottomNavIndexProvider.notifier).state = 0;
@@ -642,6 +658,7 @@ class _RecentDraftsBlock extends ConsumerWidget {
       error: (_, __) => const SizedBox.shrink(),
       data: (drafts) {
         if (drafts.isEmpty) return const SizedBox.shrink();
+        final latestDraft = drafts.first;
         return Padding(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
           child: Column(
@@ -650,20 +667,7 @@ class _RecentDraftsBlock extends ConsumerWidget {
               const _ProfileSectionHeader(
                 title: '最近编辑',
               ),
-              SizedBox(
-                height: 132,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: drafts.length > 6 ? 6 : drafts.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 10),
-                  itemBuilder: (context, index) {
-                    return SizedBox(
-                      width: 264,
-                      child: _DraftCard(entry: drafts[index]),
-                    );
-                  },
-                ),
-              ),
+              _DraftCard(entry: latestDraft),
             ],
           ),
         );
@@ -707,6 +711,7 @@ class _DraftCard extends ConsumerWidget {
             ),
           ),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -757,7 +762,7 @@ class _DraftCard extends ConsumerWidget {
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              const Spacer(),
+              const SizedBox(height: 12),
               Text(
                 '${entry.locationCount} 个地点',
                 style: theme.textTheme.labelMedium?.copyWith(

@@ -31,6 +31,7 @@ class ClassicPlanDetailPage extends ConsumerWidget {
       coverTitle: displayPlan.title,
       galleryImages: galleryImages,
     );
+    final routeType = effectiveRouteType(displayPlan.plan);
     final bottomPad = MediaQuery.of(context).padding.bottom;
 
     return Scaffold(
@@ -116,6 +117,8 @@ class ClassicPlanDetailPage extends ConsumerWidget {
                       _LikeChip(plan: displayPlan),
                       const Spacer(),
                       _TravelModeChip(mode: displayPlan.plan.travelMode),
+                      const SizedBox(width: 8),
+                      _RouteTypeChip(routeType: routeType),
                     ],
                   ),
                   const SizedBox(height: 14),
@@ -237,22 +240,16 @@ class ClassicPlanDetailPage extends ConsumerWidget {
       return;
     }
 
-    final routeGeometryCount = resolvedPlan.plan.routes
-        .where((route) => (route.geometry ?? '').trim().isNotEmpty)
-        .length;
     debugPrint(
       '[ClassicPlanDetailPage] use plan id=${resolvedPlan.id} '
-      'overview=${resolvedPlan.plan.overviewGeometry?.length ?? 0} '
-      'routes=${resolvedPlan.plan.routes.length} '
-      'routeGeometryCount=$routeGeometryCount',
+      'places=${resolvedPlan.plan.locations.where((l) => !l.isDeleted).length}',
     );
 
-    final loaded = await ref.read(planQueryProvider.notifier).loadPlan(
-          resolvedPlan.plan,
-          draftId: 'classic:${resolvedPlan.id}',
-          sourceType: 'classic',
-          sourcePlanId: resolvedPlan.id,
-        );
+    final loaded =
+        await ref.read(planQueryProvider.notifier).loadClassicPlanSeed(
+              resolvedPlan.plan,
+              classicPlanId: resolvedPlan.id,
+            );
     if (!loaded) {
       if (!context.mounted) return;
       messenger.showSnackBar(
@@ -539,6 +536,42 @@ class _TravelModeChip extends StatelessWidget {
         style: TextStyle(
             fontSize: 11,
             color: Theme.of(context).colorScheme.onSecondaryContainer),
+      ),
+    );
+  }
+}
+
+class _RouteTypeChip extends StatelessWidget {
+  const _RouteTypeChip({required this.routeType});
+
+  final String routeType;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.primaryContainer.withOpacity(0.75),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            routeTypeIcon(routeType),
+            size: 12,
+            color: theme.colorScheme.onPrimaryContainer,
+          ),
+          const SizedBox(width: 4),
+          Text(
+            routeTypeLabel(routeType),
+            style: TextStyle(
+              fontSize: 11,
+              color: theme.colorScheme.onPrimaryContainer,
+            ),
+          ),
+        ],
       ),
     );
   }

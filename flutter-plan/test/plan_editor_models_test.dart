@@ -66,29 +66,49 @@ void main() {
     });
 
     test('build snapshot and draft from plan + vroom', () {
-      final plan = TravelPlan(
+      const plan = TravelPlan(
         id: 'p1',
         title: '测试行程',
         userId: 'u1',
-        locations: const [
-          TravelLocation(id: 'a', name: '北京', latitude: 39.9, longitude: 116.4),
-          TravelLocation(id: 'b', name: '天津', latitude: 39.1, longitude: 117.2),
-          TravelLocation(id: 'c', name: '济南', latitude: 36.6, longitude: 117.0),
+        locations: [
+          TravelLocation(
+            id: 'a',
+            name: '北京',
+            latitude: 39.9,
+            longitude: 116.4,
+          ),
+          TravelLocation(
+            id: 'b',
+            name: '天津',
+            latitude: 39.1,
+            longitude: 117.2,
+          ),
+          TravelLocation(
+            id: 'c',
+            name: '济南',
+            latitude: 36.6,
+            longitude: 117.0,
+          ),
         ],
-        routes: const [],
-        dailyItineraries: const [
+        routes: [],
+        dailyItineraries: [
           DailyItinerary(
-              day: 1,
-              locationIds: ['a', 'b'],
-              routeIds: [],
-              totalDuration: 120),
+            day: 1,
+            locationIds: ['a', 'b'],
+            routeIds: [],
+            totalDuration: 120,
+          ),
           DailyItinerary(
-              day: 2, locationIds: ['c'], routeIds: [], totalDuration: 60),
+            day: 2,
+            locationIds: ['c'],
+            routeIds: [],
+            totalDuration: 60,
+          ),
         ],
       );
 
-      final vroom = VroomResponse(
-        routes: const [
+      const vroom = VroomResponse(
+        routes: [
           VroomRoute(
             vehicleId: 1,
             steps: [],
@@ -105,8 +125,8 @@ void main() {
             ],
           ),
         ],
-        order: const ['北京', '天津', '济南'],
-        dailyItineraries: const [
+        order: ['北京', '天津', '济南'],
+        dailyItineraries: [
           VroomDailyItinerary(
             day: 1,
             places: ['北京', '天津'],
@@ -154,6 +174,8 @@ void main() {
         revision: 0,
         title: 't',
         travelMode: 'moderate',
+        routeRevision: null,
+        overviewGeometry: null,
         places: [
           ServerPlace(id: 'a', name: 'A', latitude: 39.9, longitude: 116.4),
           ServerPlace(id: 'b', name: 'B', latitude: 39.1, longitude: 117.2),

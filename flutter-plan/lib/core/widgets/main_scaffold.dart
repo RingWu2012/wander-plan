@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../features/home/presentation/pages/home_page.dart';
 import '../../features/explore/presentation/pages/explore_page.dart';
 import '../../features/profile/presentation/pages/profile_page.dart';
+import '../../features/plan/domain/models/plan_handle.dart';
 import '../../features/plan/domain/models/travel_plan.dart';
 import '../../features/home/presentation/providers/plan_query_provider.dart';
 import '../services/deep_link_service.dart';
@@ -89,9 +90,11 @@ class _MainScaffoldState extends ConsumerState<MainScaffold> {
       unawaited(
         ref.read(planQueryProvider.notifier).loadPlan(
               plan,
-              draftId: 'shared:$planId',
-              sourceType: 'shared',
-              sourcePlanId: planId,
+              handle: PlanHandle(
+                draftId: 'shared:$planId',
+                origin: PlanOrigin.shared,
+                sourcePlanId: planId,
+              ),
             ),
       );
       ref.read(bottomNavIndexProvider.notifier).state = 0;

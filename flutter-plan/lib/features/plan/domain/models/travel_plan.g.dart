@@ -11,6 +11,7 @@ _$TravelPlanImpl _$$TravelPlanImplFromJson(Map<String, dynamic> json) =>
       id: json['id'] as String,
       title: json['title'] as String,
       userId: json['userId'] as String,
+      routeType: json['routeType'] as String?,
       locations: (json['locations'] as List<dynamic>)
           .map((e) => TravelLocation.fromJson(e as Map<String, dynamic>))
           .toList(),
@@ -21,6 +22,11 @@ _$TravelPlanImpl _$$TravelPlanImplFromJson(Map<String, dynamic> json) =>
           .map((e) => DailyItinerary.fromJson(e as Map<String, dynamic>))
           .toList(),
       travelMode: json['travelMode'] as String? ?? 'moderate',
+      routeRevision: json['routeRevision'] as String?,
+      orderedPlaceIds: (json['orderedPlaceIds'] as List<dynamic>?)
+              ?.map((e) => e as String)
+              .toList() ??
+          const <String>[],
       coverImage: json['coverImage'] as String?,
       overviewGeometry: json['overviewGeometry'] as String?,
       galleryImages: (json['galleryImages'] as List<dynamic>?)
@@ -48,10 +54,13 @@ Map<String, dynamic> _$$TravelPlanImplToJson(_$TravelPlanImpl instance) =>
       'id': instance.id,
       'title': instance.title,
       'userId': instance.userId,
+      'routeType': instance.routeType,
       'locations': instance.locations,
       'routes': instance.routes,
       'dailyItineraries': instance.dailyItineraries,
       'travelMode': instance.travelMode,
+      'routeRevision': instance.routeRevision,
+      'orderedPlaceIds': instance.orderedPlaceIds,
       'coverImage': instance.coverImage,
       'overviewGeometry': instance.overviewGeometry,
       'galleryImages': instance.galleryImages,

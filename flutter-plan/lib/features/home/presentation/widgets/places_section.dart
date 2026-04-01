@@ -56,6 +56,7 @@ class PlacesSection extends ConsumerWidget {
       placeItems: placeItems,
       renderItems: renderItems,
       dayCount: state.dayCount,
+      canEditPlaces: state.hasEditor,
       canEditDays: state.hasEditor && placeItems.length > 1,
       canSave: state.hasEditor,
       isPlanning: state.phase == PlanQueryPhase.searching,
@@ -76,6 +77,7 @@ class _PlacesSectionContent extends ConsumerWidget {
     required this.placeItems,
     required this.renderItems,
     required this.dayCount,
+    required this.canEditPlaces,
     required this.canEditDays,
     required this.canSave,
     required this.isPlanning,
@@ -84,6 +86,7 @@ class _PlacesSectionContent extends ConsumerWidget {
   final List<_PlaceItem> placeItems;
   final List<_RenderItem> renderItems;
   final int dayCount;
+  final bool canEditPlaces;
   final bool canEditDays;
   final bool canSave;
   final bool isPlanning;
@@ -189,6 +192,7 @@ class _PlacesSectionContent extends ConsumerWidget {
                     context,
                     ref,
                     renderItem.item!,
+                    canEdit: canEditPlaces,
                   );
                 },
               ),
@@ -248,17 +252,20 @@ class _PlacesSectionContent extends ConsumerWidget {
   Widget _buildPlaceItem(
     BuildContext context,
     WidgetRef ref,
-    _PlaceItem item,
-  ) {
+    _PlaceItem item, {
+    required bool canEdit,
+  }) {
     return Container(
       key: ValueKey('row-${item.placeId}'),
       margin: const EdgeInsets.only(bottom: 10),
       child: Dismissible(
         key: ValueKey('dismiss-${item.placeId}'),
-        direction: DismissDirection.endToStart,
+        direction:
+            canEdit ? DismissDirection.endToStart : DismissDirection.none,
         background: const SizedBox.shrink(),
         secondaryBackground: const _DeleteBackground(),
-        onDismissed: (_) => _onPlaceDismissed(context, ref, item),
+        onDismissed:
+            canEdit ? (_) => _onPlaceDismissed(context, ref, item) : null,
         child: _PlaceCard(item: item),
       ),
     );
@@ -313,23 +320,28 @@ class _PlacesSectionContent extends ConsumerWidget {
     if (removed == null) return;
 
     final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..clearSnackBars()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('已删除 ${item.candidate.name}'),
-          duration: const Duration(seconds: 3),
-          action: SnackBarAction(
-            label: '撤销',
-            onPressed: () {
-              messenger.hideCurrentSnackBar();
-              ref
-                  .read(planQueryProvider.notifier)
-                  .insertGeoCandidate(item.index, removed);
-            },
-          ),
+    messenger.clearSnackBars();
+    final controller = messenger.showSnackBar(
+      SnackBar(
+        content: Text('已删除 ${item.candidate.name}'),
+        duration: const Duration(seconds: 3),
+        action: SnackBarAction(
+          label: '撤销',
+          onPressed: () {
+            messenger.hideCurrentSnackBar();
+            ref.read(planQueryProvider.notifier).insertGeoCandidate(
+                  item.index,
+                  removed.candidate,
+                  placeId: removed.placeId,
+                  day: removed.day,
+                );
+          },
         ),
-      );
+      ),
+    );
+    Future<void>.delayed(const Duration(milliseconds: 3400), () {
+      controller.close();
+    });
   }
 
   Future<void> _savePlan(BuildContext context, WidgetRef ref) async {

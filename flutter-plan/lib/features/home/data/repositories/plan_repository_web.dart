@@ -46,6 +46,38 @@ class RoutePlanResult {
   bool get isSuccess => vroomResponse != null;
 }
 
+class PlanUpsertRequest {
+  const PlanUpsertRequest({
+    required this.plan,
+    required this.syncToPocketBase,
+    this.savedPlanId,
+    this.queryKeyword,
+    this.vroomResponse,
+    this.editorMeta,
+  });
+
+  final TravelPlan plan;
+  final bool syncToPocketBase;
+  final int? savedPlanId;
+  final String? queryKeyword;
+  final VroomResponse? vroomResponse;
+  final Map<String, dynamic>? editorMeta;
+}
+
+class PlanUpsertResult {
+  const PlanUpsertResult({
+    required this.success,
+    this.savedPlanId,
+    this.createdNew = false,
+    this.syncedToPocketBase = false,
+  });
+
+  final bool success;
+  final int? savedPlanId;
+  final bool createdNew;
+  final bool syncedToPocketBase;
+}
+
 // ─────────────────────────────────────────────────────────────
 // Plan Repository — Web 版（无 Isar；GeoSearch + VROOM + PocketBase）
 // ─────────────────────────────────────────────────────────────
@@ -126,6 +158,7 @@ class PlanRepository {
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       title: locations.map((l) => l.name).join(' → '),
       userId: 'web',
+      routeType: vroom.routeType,
       locations: locations,
       routes: [],
       dailyItineraries: dailyItineraries,
@@ -136,20 +169,21 @@ class PlanRepository {
 
   // ── 保存（Web：同步到 PocketBase） ─────────────────────────
 
-  Future<bool> saveUserPlan({
-    required TravelPlan plan,
-    required String queryKeyword,
-    VroomResponse? vroomResponse,
-    Map<String, dynamic>? editorMeta,
-    bool syncToPocketBase = true,
-    String userId = 'web',
-    DateTime? startDate,
-    DateTime? endDate,
-    String? tags,
-  }) async {
+  Future<PlanUpsertResult> upsertPlan(
+    PlanUpsertRequest request,
+  ) async {
     try {
+      final plan = request.plan;
+      final vroomResponse = request.vroomResponse;
+      final editorMeta = request.editorMeta;
+      final syncToPocketBase = request.syncToPocketBase;
+      final existingPlanId = request.savedPlanId;
       if (!syncToPocketBase) {
-        return true;
+        return PlanUpsertResult(
+          success: true,
+          savedPlanId: existingPlanId,
+          createdNew: existingPlanId == null,
+        );
       }
       final planForStorage = _sanitizePlanForStorage(plan);
       final recordId = await pbService.syncPlan({
@@ -157,22 +191,35 @@ class PlanRepository {
         'title': planForStorage.title,
         'travel_mode': planForStorage.travelMode,
         'locations_json': jsonEncode(
-            planForStorage.locations.map((l) => l.toJson()).toList()),
+          planForStorage.locations.map((l) => l.toJson()).toList(),
+        ),
         'routes_json': jsonEncode({
           if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
           if (editorMeta != null) 'editorMeta': editorMeta,
         }),
         'daily_itineraries_json': jsonEncode(
-            planForStorage.dailyItineraries.map((d) => d.toJson()).toList()),
-        'tags': tags ?? '',
+          planForStorage.dailyItineraries.map((d) => d.toJson()).toList(),
+        ),
+        'tags': '',
         'visibility': 'private',
         'shared_with_json': '[]',
       });
-      return recordId != null;
+      final savedPlanId =
+          existingPlanId ?? DateTime.now().millisecondsSinceEpoch;
+      return PlanUpsertResult(
+        success: recordId != null,
+        savedPlanId: recordId != null ? savedPlanId : null,
+        createdNew: existingPlanId == null,
+        syncedToPocketBase: recordId != null,
+      );
     } catch (e) {
       debugPrint('[PlanRepository Web] saveUserPlan 失败: $e');
-      return false;
+      return const PlanUpsertResult(success: false);
     }
+  }
+
+  Future<int?> findSavedPlanIdByPlaceSignature(String placeSignatureMd5) async {
+    return null;
   }
 
   Future<List<SavedPlanEntry>> getAllPlans() async => [];
@@ -354,17 +401,21 @@ class PlanRepository {
         .toList(growable: false);
     final activeIds = activeLocations.map((location) => location.id).toSet();
     final daily = plan.dailyItineraries
-        .map((itinerary) => itinerary.copyWith(
-              locationIds: itinerary.locationIds
-                  .where(activeIds.contains)
-                  .toList(growable: false),
-            ))
+        .map(
+          (itinerary) => itinerary.copyWith(
+            locationIds: itinerary.locationIds
+                .where(activeIds.contains)
+                .toList(growable: false),
+          ),
+        )
         .where((itinerary) => itinerary.locationIds.isNotEmpty)
         .toList(growable: false);
     final routes = plan.routes
-        .where((route) =>
-            activeIds.contains(route.fromLocationId) &&
-            activeIds.contains(route.toLocationId))
+        .where(
+          (route) =>
+              activeIds.contains(route.fromLocationId) &&
+              activeIds.contains(route.toLocationId),
+        )
         .toList(growable: false);
     return plan.copyWith(
       locations: activeLocations,

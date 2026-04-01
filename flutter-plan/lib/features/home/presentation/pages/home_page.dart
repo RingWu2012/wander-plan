@@ -374,21 +374,31 @@ class _HomePageState extends ConsumerState<HomePage> {
       orderedKeys.add(key);
     }
 
-    final sortedDays = plan.dailyItineraries.toList()
-      ..sort((a, b) => a.day.compareTo(b.day));
-    for (final day in sortedDays) {
-      for (final routeId in day.routeIds) {
-        appendRouteKey(routeKeyById[routeId]);
-      }
+    // 优先使用 orderedPlaceIds（TSP 最优顺序，经典计划由 task 预生成）
+    final visitOrder = plan.orderedPlaceIds.isNotEmpty
+        ? plan.orderedPlaceIds
+        : () {
+            final ids = <String>[];
+            final seen = <String>{};
+            final sortedDays = plan.dailyItineraries.toList()
+              ..sort((a, b) => a.day.compareTo(b.day));
+            for (final day in sortedDays) {
+              for (final routeId in day.routeIds) {
+                appendRouteKey(routeKeyById[routeId]);
+              }
+              for (final id in day.locationIds) {
+                if (seen.add(id)) ids.add(id);
+              }
+            }
+            return ids;
+          }();
 
-      final ids = day.locationIds;
-      for (int i = 0; i < ids.length - 1; i++) {
-        final directKey = _takeFirstUnconsumed(
-          pairKeys['${ids[i]}->${ids[i + 1]}'],
-          consumedKeys,
-        );
-        appendRouteKey(directKey);
-      }
+    for (int i = 0; i < visitOrder.length - 1; i++) {
+      final directKey = _takeFirstUnconsumed(
+        pairKeys['${visitOrder[i]}->${visitOrder[i + 1]}'],
+        consumedKeys,
+      );
+      appendRouteKey(directKey);
     }
 
     for (final entry in keyedRoutes) {

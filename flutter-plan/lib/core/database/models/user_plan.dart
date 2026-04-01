@@ -21,6 +21,10 @@ class UserPlan {
   /// 地点列表（JSON 字符串，List<{name,lat,lon,order}>）
   late String locationsJson;
 
+  /// 对全部有效地点做规范化后计算出的 MD5，用于判重。
+  @Index()
+  late String placeSignatureMd5;
+
   /// VROOM 路线数据（JSON 字符串，VroomResponse）
   late String routesJson;
 

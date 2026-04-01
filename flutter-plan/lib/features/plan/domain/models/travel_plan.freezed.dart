@@ -23,12 +23,15 @@ mixin _$TravelPlan {
   String get id => throw _privateConstructorUsedError;
   String get title => throw _privateConstructorUsedError;
   String get userId => throw _privateConstructorUsedError;
+  String? get routeType => throw _privateConstructorUsedError;
   List<TravelLocation> get locations => throw _privateConstructorUsedError;
   List<TravelRoute> get routes => throw _privateConstructorUsedError;
   List<DailyItinerary> get dailyItineraries =>
       throw _privateConstructorUsedError;
   String get travelMode =>
       throw _privateConstructorUsedError; // relaxed, moderate, intensive
+  String? get routeRevision => throw _privateConstructorUsedError;
+  List<String> get orderedPlaceIds => throw _privateConstructorUsedError;
   String? get coverImage => throw _privateConstructorUsedError;
   String? get overviewGeometry => throw _privateConstructorUsedError;
   List<PlanImage> get galleryImages => throw _privateConstructorUsedError;
@@ -53,10 +56,13 @@ abstract class $TravelPlanCopyWith<$Res> {
       {String id,
       String title,
       String userId,
+      String? routeType,
       List<TravelLocation> locations,
       List<TravelRoute> routes,
       List<DailyItinerary> dailyItineraries,
       String travelMode,
+      String? routeRevision,
+      List<String> orderedPlaceIds,
       String? coverImage,
       String? overviewGeometry,
       List<PlanImage> galleryImages,
@@ -81,10 +87,13 @@ class _$TravelPlanCopyWithImpl<$Res, $Val extends TravelPlan>
     Object? id = null,
     Object? title = null,
     Object? userId = null,
+    Object? routeType = freezed,
     Object? locations = null,
     Object? routes = null,
     Object? dailyItineraries = null,
     Object? travelMode = null,
+    Object? routeRevision = freezed,
+    Object? orderedPlaceIds = null,
     Object? coverImage = freezed,
     Object? overviewGeometry = freezed,
     Object? galleryImages = null,
@@ -105,6 +114,10 @@ class _$TravelPlanCopyWithImpl<$Res, $Val extends TravelPlan>
           ? _value.userId
           : userId // ignore: cast_nullable_to_non_nullable
               as String,
+      routeType: freezed == routeType
+          ? _value.routeType
+          : routeType // ignore: cast_nullable_to_non_nullable
+              as String?,
       locations: null == locations
           ? _value.locations
           : locations // ignore: cast_nullable_to_non_nullable
@@ -121,6 +134,14 @@ class _$TravelPlanCopyWithImpl<$Res, $Val extends TravelPlan>
           ? _value.travelMode
           : travelMode // ignore: cast_nullable_to_non_nullable
               as String,
+      routeRevision: freezed == routeRevision
+          ? _value.routeRevision
+          : routeRevision // ignore: cast_nullable_to_non_nullable
+              as String?,
+      orderedPlaceIds: null == orderedPlaceIds
+          ? _value.orderedPlaceIds
+          : orderedPlaceIds // ignore: cast_nullable_to_non_nullable
+              as List<String>,
       coverImage: freezed == coverImage
           ? _value.coverImage
           : coverImage // ignore: cast_nullable_to_non_nullable
@@ -161,10 +182,13 @@ abstract class _$$TravelPlanImplCopyWith<$Res>
       {String id,
       String title,
       String userId,
+      String? routeType,
       List<TravelLocation> locations,
       List<TravelRoute> routes,
       List<DailyItinerary> dailyItineraries,
       String travelMode,
+      String? routeRevision,
+      List<String> orderedPlaceIds,
       String? coverImage,
       String? overviewGeometry,
       List<PlanImage> galleryImages,
@@ -187,10 +211,13 @@ class __$$TravelPlanImplCopyWithImpl<$Res>
     Object? id = null,
     Object? title = null,
     Object? userId = null,
+    Object? routeType = freezed,
     Object? locations = null,
     Object? routes = null,
     Object? dailyItineraries = null,
     Object? travelMode = null,
+    Object? routeRevision = freezed,
+    Object? orderedPlaceIds = null,
     Object? coverImage = freezed,
     Object? overviewGeometry = freezed,
     Object? galleryImages = null,
@@ -211,6 +238,10 @@ class __$$TravelPlanImplCopyWithImpl<$Res>
           ? _value.userId
           : userId // ignore: cast_nullable_to_non_nullable
               as String,
+      routeType: freezed == routeType
+          ? _value.routeType
+          : routeType // ignore: cast_nullable_to_non_nullable
+              as String?,
       locations: null == locations
           ? _value._locations
           : locations // ignore: cast_nullable_to_non_nullable
@@ -227,6 +258,14 @@ class __$$TravelPlanImplCopyWithImpl<$Res>
           ? _value.travelMode
           : travelMode // ignore: cast_nullable_to_non_nullable
               as String,
+      routeRevision: freezed == routeRevision
+          ? _value.routeRevision
+          : routeRevision // ignore: cast_nullable_to_non_nullable
+              as String?,
+      orderedPlaceIds: null == orderedPlaceIds
+          ? _value._orderedPlaceIds
+          : orderedPlaceIds // ignore: cast_nullable_to_non_nullable
+              as List<String>,
       coverImage: freezed == coverImage
           ? _value.coverImage
           : coverImage // ignore: cast_nullable_to_non_nullable
@@ -262,10 +301,13 @@ class _$TravelPlanImpl implements _TravelPlan {
       {required this.id,
       required this.title,
       required this.userId,
+      this.routeType,
       required final List<TravelLocation> locations,
       required final List<TravelRoute> routes,
       required final List<DailyItinerary> dailyItineraries,
       this.travelMode = 'moderate',
+      this.routeRevision,
+      final List<String> orderedPlaceIds = const <String>[],
       this.coverImage,
       this.overviewGeometry,
       final List<PlanImage> galleryImages = const <PlanImage>[],
@@ -276,6 +318,7 @@ class _$TravelPlanImpl implements _TravelPlan {
       : _locations = locations,
         _routes = routes,
         _dailyItineraries = dailyItineraries,
+        _orderedPlaceIds = orderedPlaceIds,
         _galleryImages = galleryImages,
         _locationImages = locationImages;
 
@@ -288,6 +331,8 @@ class _$TravelPlanImpl implements _TravelPlan {
   final String title;
   @override
   final String userId;
+  @override
+  final String? routeType;
   final List<TravelLocation> _locations;
   @override
   List<TravelLocation> get locations {
@@ -318,6 +363,17 @@ class _$TravelPlanImpl implements _TravelPlan {
   final String travelMode;
 // relaxed, moderate, intensive
   @override
+  final String? routeRevision;
+  final List<String> _orderedPlaceIds;
+  @override
+  @JsonKey()
+  List<String> get orderedPlaceIds {
+    if (_orderedPlaceIds is EqualUnmodifiableListView) return _orderedPlaceIds;
+    // ignore: implicit_dynamic_type
+    return EqualUnmodifiableListView(_orderedPlaceIds);
+  }
+
+  @override
   final String? coverImage;
   @override
   final String? overviewGeometry;
@@ -346,7 +402,7 @@ class _$TravelPlanImpl implements _TravelPlan {
 
   @override
   String toString() {
-    return 'TravelPlan(id: $id, title: $title, userId: $userId, locations: $locations, routes: $routes, dailyItineraries: $dailyItineraries, travelMode: $travelMode, coverImage: $coverImage, overviewGeometry: $overviewGeometry, galleryImages: $galleryImages, locationImages: $locationImages, createdAt: $createdAt, updatedAt: $updatedAt)';
+    return 'TravelPlan(id: $id, title: $title, userId: $userId, routeType: $routeType, locations: $locations, routes: $routes, dailyItineraries: $dailyItineraries, travelMode: $travelMode, routeRevision: $routeRevision, orderedPlaceIds: $orderedPlaceIds, coverImage: $coverImage, overviewGeometry: $overviewGeometry, galleryImages: $galleryImages, locationImages: $locationImages, createdAt: $createdAt, updatedAt: $updatedAt)';
   }
 
   @override
@@ -357,6 +413,8 @@ class _$TravelPlanImpl implements _TravelPlan {
             (identical(other.id, id) || other.id == id) &&
             (identical(other.title, title) || other.title == title) &&
             (identical(other.userId, userId) || other.userId == userId) &&
+            (identical(other.routeType, routeType) ||
+                other.routeType == routeType) &&
             const DeepCollectionEquality()
                 .equals(other._locations, _locations) &&
             const DeepCollectionEquality().equals(other._routes, _routes) &&
@@ -364,6 +422,10 @@ class _$TravelPlanImpl implements _TravelPlan {
                 .equals(other._dailyItineraries, _dailyItineraries) &&
             (identical(other.travelMode, travelMode) ||
                 other.travelMode == travelMode) &&
+            (identical(other.routeRevision, routeRevision) ||
+                other.routeRevision == routeRevision) &&
+            const DeepCollectionEquality()
+                .equals(other._orderedPlaceIds, _orderedPlaceIds) &&
             (identical(other.coverImage, coverImage) ||
                 other.coverImage == coverImage) &&
             (identical(other.overviewGeometry, overviewGeometry) ||
@@ -385,10 +447,13 @@ class _$TravelPlanImpl implements _TravelPlan {
       id,
       title,
       userId,
+      routeType,
       const DeepCollectionEquality().hash(_locations),
       const DeepCollectionEquality().hash(_routes),
       const DeepCollectionEquality().hash(_dailyItineraries),
       travelMode,
+      routeRevision,
+      const DeepCollectionEquality().hash(_orderedPlaceIds),
       coverImage,
       overviewGeometry,
       const DeepCollectionEquality().hash(_galleryImages),
@@ -415,10 +480,13 @@ abstract class _TravelPlan implements TravelPlan {
       {required final String id,
       required final String title,
       required final String userId,
+      final String? routeType,
       required final List<TravelLocation> locations,
       required final List<TravelRoute> routes,
       required final List<DailyItinerary> dailyItineraries,
       final String travelMode,
+      final String? routeRevision,
+      final List<String> orderedPlaceIds,
       final String? coverImage,
       final String? overviewGeometry,
       final List<PlanImage> galleryImages,
@@ -436,6 +504,8 @@ abstract class _TravelPlan implements TravelPlan {
   @override
   String get userId;
   @override
+  String? get routeType;
+  @override
   List<TravelLocation> get locations;
   @override
   List<TravelRoute> get routes;
@@ -444,6 +514,10 @@ abstract class _TravelPlan implements TravelPlan {
   @override
   String get travelMode;
   @override // relaxed, moderate, intensive
+  String? get routeRevision;
+  @override
+  List<String> get orderedPlaceIds;
+  @override
   String? get coverImage;
   @override
   String? get overviewGeometry;

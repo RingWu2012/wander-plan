@@ -31,6 +31,7 @@ import 'pocketbase_service.dart';
 class ShareService {
   ShareService._();
   static final ShareService instance = ShareService._();
+  static const MethodChannel _mediaChannel = MethodChannel('wander_plan/media');
 
   // ── 邀请朋友（shared 模式）────────────────────────────────
 
@@ -98,24 +99,51 @@ class ShareService {
       _sharePosterBytes(bytes, planTitle);
 
   Future<ShareResult> _sharePosterBytes(
-      Uint8List bytes, String planTitle) async {
+    Uint8List bytes,
+    String planTitle,
+  ) async {
     if (kIsWeb) {
       // Web 不支持图片分享，降级复制文字
       await Clipboard.setData(
-          ClipboardData(text: '我在 WanderPlan 发布了旅行计划「$planTitle」'));
+        ClipboardData(text: '我在 WanderPlan 发布了旅行计划「$planTitle」'),
+      );
       return const ShareResult('copied', ShareResultStatus.success);
     }
 
-    // 写入临时文件
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/wander_poster.png');
-    await file.writeAsBytes(bytes);
+    final file = await _writePosterFile(bytes, planTitle);
 
     return Share.shareXFiles(
-      [XFile(file.path, mimeType: 'image/png')],
-      subject: '我的旅行计划·$planTitle',
-      text: '用 WanderPlan 生成的旅行计划，扫码看全程路线 🗺️',
+      [
+        XFile(
+          file.path,
+          mimeType: 'image/png',
+          name: file.uri.pathSegments.isNotEmpty
+              ? file.uri.pathSegments.last
+              : 'wander_poster.png',
+        ),
+      ],
     );
+  }
+
+  Future<bool> savePosterBytesToGallery(
+    Uint8List bytes,
+    String planTitle,
+  ) async {
+    if (kIsWeb) return false;
+    try {
+      final file = await _writePosterFile(bytes, planTitle);
+      final saved =
+          await _mediaChannel.invokeMethod<bool>('saveImageToPhotos', {
+        'path': file.path,
+        'name': file.uri.pathSegments.isNotEmpty
+            ? file.uri.pathSegments.last
+            : 'wander_poster.png',
+      });
+      return saved == true;
+    } catch (error) {
+      debugPrint('[ShareService] savePosterBytesToGallery failed: $error');
+      return false;
+    }
   }
 
   // ── 纯文字分享（通用降级）────────────────────────────────
@@ -142,6 +170,24 @@ class ShareService {
   String _shorten(String input, int maxLen) {
     if (input.length <= maxLen) return input;
     return '${input.substring(0, maxLen)}...';
+  }
+
+  Future<File> _writePosterFile(Uint8List bytes, String planTitle) async {
+    final dir = await getTemporaryDirectory();
+    final safeTitle = _sanitizeFileName(planTitle);
+    final file = File(
+      '${dir.path}/wander_poster_${safeTitle}_${DateTime.now().millisecondsSinceEpoch}.png',
+    );
+    await file.writeAsBytes(bytes, flush: true);
+    return file;
+  }
+
+  String _sanitizeFileName(String input) {
+    final normalized = input.trim().replaceAll(RegExp(r'\s+'), '_');
+    final safe =
+        normalized.replaceAll(RegExp(r'[^A-Za-z0-9_\-\u4e00-\u9fa5]'), '');
+    if (safe.isEmpty) return 'plan';
+    return safe.length <= 24 ? safe : safe.substring(0, 24);
   }
 }
 

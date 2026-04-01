@@ -52,58 +52,63 @@ const UserPlanSchema = CollectionSchema(
       name: r'pbRecordId',
       type: IsarType.string,
     ),
-    r'queryKeyword': PropertySchema(
+    r'placeSignatureMd5': PropertySchema(
       id: 7,
+      name: r'placeSignatureMd5',
+      type: IsarType.string,
+    ),
+    r'queryKeyword': PropertySchema(
+      id: 8,
       name: r'queryKeyword',
       type: IsarType.string,
     ),
     r'routesJson': PropertySchema(
-      id: 8,
+      id: 9,
       name: r'routesJson',
       type: IsarType.string,
     ),
     r'shareToken': PropertySchema(
-      id: 9,
+      id: 10,
       name: r'shareToken',
       type: IsarType.string,
     ),
     r'sharedWithJson': PropertySchema(
-      id: 10,
+      id: 11,
       name: r'sharedWithJson',
       type: IsarType.string,
     ),
     r'startDate': PropertySchema(
-      id: 11,
+      id: 12,
       name: r'startDate',
       type: IsarType.dateTime,
     ),
     r'tags': PropertySchema(
-      id: 12,
+      id: 13,
       name: r'tags',
       type: IsarType.string,
     ),
     r'title': PropertySchema(
-      id: 13,
+      id: 14,
       name: r'title',
       type: IsarType.string,
     ),
     r'travelMode': PropertySchema(
-      id: 14,
+      id: 15,
       name: r'travelMode',
       type: IsarType.string,
     ),
     r'updatedAt': PropertySchema(
-      id: 15,
+      id: 16,
       name: r'updatedAt',
       type: IsarType.dateTime,
     ),
     r'userId': PropertySchema(
-      id: 16,
+      id: 17,
       name: r'userId',
       type: IsarType.string,
     ),
     r'visibility': PropertySchema(
-      id: 17,
+      id: 18,
       name: r'visibility',
       type: IsarType.string,
     )
@@ -135,6 +140,19 @@ const UserPlanSchema = CollectionSchema(
       properties: [
         IndexPropertySchema(
           name: r'queryKeyword',
+          type: IndexType.hash,
+          caseSensitive: true,
+        )
+      ],
+    ),
+    r'placeSignatureMd5': IndexSchema(
+      id: 2285968886128451452,
+      name: r'placeSignatureMd5',
+      unique: false,
+      replace: false,
+      properties: [
+        IndexPropertySchema(
+          name: r'placeSignatureMd5',
           type: IndexType.hash,
           caseSensitive: true,
         )
@@ -195,6 +213,7 @@ int _userPlanEstimateSize(
       bytesCount += 3 + value.length * 3;
     }
   }
+  bytesCount += 3 + object.placeSignatureMd5.length * 3;
   bytesCount += 3 + object.queryKeyword.length * 3;
   bytesCount += 3 + object.routesJson.length * 3;
   {
@@ -230,17 +249,18 @@ void _userPlanSerialize(
   writer.writeBool(offsets[4], object.isSynced);
   writer.writeString(offsets[5], object.locationsJson);
   writer.writeString(offsets[6], object.pbRecordId);
-  writer.writeString(offsets[7], object.queryKeyword);
-  writer.writeString(offsets[8], object.routesJson);
-  writer.writeString(offsets[9], object.shareToken);
-  writer.writeString(offsets[10], object.sharedWithJson);
-  writer.writeDateTime(offsets[11], object.startDate);
-  writer.writeString(offsets[12], object.tags);
-  writer.writeString(offsets[13], object.title);
-  writer.writeString(offsets[14], object.travelMode);
-  writer.writeDateTime(offsets[15], object.updatedAt);
-  writer.writeString(offsets[16], object.userId);
-  writer.writeString(offsets[17], object.visibility);
+  writer.writeString(offsets[7], object.placeSignatureMd5);
+  writer.writeString(offsets[8], object.queryKeyword);
+  writer.writeString(offsets[9], object.routesJson);
+  writer.writeString(offsets[10], object.shareToken);
+  writer.writeString(offsets[11], object.sharedWithJson);
+  writer.writeDateTime(offsets[12], object.startDate);
+  writer.writeString(offsets[13], object.tags);
+  writer.writeString(offsets[14], object.title);
+  writer.writeString(offsets[15], object.travelMode);
+  writer.writeDateTime(offsets[16], object.updatedAt);
+  writer.writeString(offsets[17], object.userId);
+  writer.writeString(offsets[18], object.visibility);
 }
 
 UserPlan _userPlanDeserialize(
@@ -258,17 +278,18 @@ UserPlan _userPlanDeserialize(
   object.isSynced = reader.readBool(offsets[4]);
   object.locationsJson = reader.readString(offsets[5]);
   object.pbRecordId = reader.readStringOrNull(offsets[6]);
-  object.queryKeyword = reader.readString(offsets[7]);
-  object.routesJson = reader.readString(offsets[8]);
-  object.shareToken = reader.readStringOrNull(offsets[9]);
-  object.sharedWithJson = reader.readString(offsets[10]);
-  object.startDate = reader.readDateTimeOrNull(offsets[11]);
-  object.tags = reader.readStringOrNull(offsets[12]);
-  object.title = reader.readString(offsets[13]);
-  object.travelMode = reader.readString(offsets[14]);
-  object.updatedAt = reader.readDateTimeOrNull(offsets[15]);
-  object.userId = reader.readString(offsets[16]);
-  object.visibility = reader.readString(offsets[17]);
+  object.placeSignatureMd5 = reader.readString(offsets[7]);
+  object.queryKeyword = reader.readString(offsets[8]);
+  object.routesJson = reader.readString(offsets[9]);
+  object.shareToken = reader.readStringOrNull(offsets[10]);
+  object.sharedWithJson = reader.readString(offsets[11]);
+  object.startDate = reader.readDateTimeOrNull(offsets[12]);
+  object.tags = reader.readStringOrNull(offsets[13]);
+  object.title = reader.readString(offsets[14]);
+  object.travelMode = reader.readString(offsets[15]);
+  object.updatedAt = reader.readDateTimeOrNull(offsets[16]);
+  object.userId = reader.readString(offsets[17]);
+  object.visibility = reader.readString(offsets[18]);
   return object;
 }
 
@@ -298,22 +319,24 @@ P _userPlanDeserializeProp<P>(
     case 8:
       return (reader.readString(offset)) as P;
     case 9:
-      return (reader.readStringOrNull(offset)) as P;
+      return (reader.readString(offset)) as P;
     case 10:
-      return (reader.readString(offset)) as P;
-    case 11:
-      return (reader.readDateTimeOrNull(offset)) as P;
-    case 12:
       return (reader.readStringOrNull(offset)) as P;
-    case 13:
+    case 11:
       return (reader.readString(offset)) as P;
+    case 12:
+      return (reader.readDateTimeOrNull(offset)) as P;
+    case 13:
+      return (reader.readStringOrNull(offset)) as P;
     case 14:
       return (reader.readString(offset)) as P;
     case 15:
-      return (reader.readDateTimeOrNull(offset)) as P;
-    case 16:
       return (reader.readString(offset)) as P;
+    case 16:
+      return (reader.readDateTimeOrNull(offset)) as P;
     case 17:
+      return (reader.readString(offset)) as P;
+    case 18:
       return (reader.readString(offset)) as P;
     default:
       throw IsarError('Unknown property with id $propertyId');
@@ -565,6 +588,51 @@ extension UserPlanQueryWhere on QueryBuilder<UserPlan, UserPlan, QWhereClause> {
               indexName: r'queryKeyword',
               lower: [],
               upper: [queryKeyword],
+              includeUpper: false,
+            ));
+      }
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterWhereClause> placeSignatureMd5EqualTo(
+      String placeSignatureMd5) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addWhereClause(IndexWhereClause.equalTo(
+        indexName: r'placeSignatureMd5',
+        value: [placeSignatureMd5],
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterWhereClause>
+      placeSignatureMd5NotEqualTo(String placeSignatureMd5) {
+    return QueryBuilder.apply(this, (query) {
+      if (query.whereSort == Sort.asc) {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'placeSignatureMd5',
+              lower: [],
+              upper: [placeSignatureMd5],
+              includeUpper: false,
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'placeSignatureMd5',
+              lower: [placeSignatureMd5],
+              includeLower: false,
+              upper: [],
+            ));
+      } else {
+        return query
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'placeSignatureMd5',
+              lower: [placeSignatureMd5],
+              includeLower: false,
+              upper: [],
+            ))
+            .addWhereClause(IndexWhereClause.between(
+              indexName: r'placeSignatureMd5',
+              lower: [],
+              upper: [placeSignatureMd5],
               includeUpper: false,
             ));
       }
@@ -1430,6 +1498,142 @@ extension UserPlanQueryFilter
     return QueryBuilder.apply(this, (query) {
       return query.addFilterCondition(FilterCondition.greaterThan(
         property: r'pbRecordId',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5EqualTo(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'placeSignatureMd5',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5GreaterThan(
+    String value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        include: include,
+        property: r'placeSignatureMd5',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5LessThan(
+    String value, {
+    bool include = false,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.lessThan(
+        include: include,
+        property: r'placeSignatureMd5',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5Between(
+    String lower,
+    String upper, {
+    bool includeLower = true,
+    bool includeUpper = true,
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.between(
+        property: r'placeSignatureMd5',
+        lower: lower,
+        includeLower: includeLower,
+        upper: upper,
+        includeUpper: includeUpper,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5StartsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.startsWith(
+        property: r'placeSignatureMd5',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5EndsWith(
+    String value, {
+    bool caseSensitive = true,
+  }) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.endsWith(
+        property: r'placeSignatureMd5',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5Contains(String value, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.contains(
+        property: r'placeSignatureMd5',
+        value: value,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5Matches(String pattern, {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.matches(
+        property: r'placeSignatureMd5',
+        wildcard: pattern,
+        caseSensitive: caseSensitive,
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5IsEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.equalTo(
+        property: r'placeSignatureMd5',
+        value: '',
+      ));
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterFilterCondition>
+      placeSignatureMd5IsNotEmpty() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addFilterCondition(FilterCondition.greaterThan(
+        property: r'placeSignatureMd5',
         value: '',
       ));
     });
@@ -2882,6 +3086,18 @@ extension UserPlanQuerySortBy on QueryBuilder<UserPlan, UserPlan, QSortBy> {
     });
   }
 
+  QueryBuilder<UserPlan, UserPlan, QAfterSortBy> sortByPlaceSignatureMd5() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'placeSignatureMd5', Sort.asc);
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterSortBy> sortByPlaceSignatureMd5Desc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'placeSignatureMd5', Sort.desc);
+    });
+  }
+
   QueryBuilder<UserPlan, UserPlan, QAfterSortBy> sortByQueryKeyword() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'queryKeyword', Sort.asc);
@@ -3114,6 +3330,18 @@ extension UserPlanQuerySortThenBy
     });
   }
 
+  QueryBuilder<UserPlan, UserPlan, QAfterSortBy> thenByPlaceSignatureMd5() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'placeSignatureMd5', Sort.asc);
+    });
+  }
+
+  QueryBuilder<UserPlan, UserPlan, QAfterSortBy> thenByPlaceSignatureMd5Desc() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addSortBy(r'placeSignatureMd5', Sort.desc);
+    });
+  }
+
   QueryBuilder<UserPlan, UserPlan, QAfterSortBy> thenByQueryKeyword() {
     return QueryBuilder.apply(this, (query) {
       return query.addSortBy(r'queryKeyword', Sort.asc);
@@ -3298,6 +3526,14 @@ extension UserPlanQueryWhereDistinct
     });
   }
 
+  QueryBuilder<UserPlan, UserPlan, QDistinct> distinctByPlaceSignatureMd5(
+      {bool caseSensitive = true}) {
+    return QueryBuilder.apply(this, (query) {
+      return query.addDistinctBy(r'placeSignatureMd5',
+          caseSensitive: caseSensitive);
+    });
+  }
+
   QueryBuilder<UserPlan, UserPlan, QDistinct> distinctByQueryKeyword(
       {bool caseSensitive = true}) {
     return QueryBuilder.apply(this, (query) {
@@ -3423,6 +3659,12 @@ extension UserPlanQueryProperty
   QueryBuilder<UserPlan, String?, QQueryOperations> pbRecordIdProperty() {
     return QueryBuilder.apply(this, (query) {
       return query.addPropertyName(r'pbRecordId');
+    });
+  }
+
+  QueryBuilder<UserPlan, String, QQueryOperations> placeSignatureMd5Property() {
+    return QueryBuilder.apply(this, (query) {
+      return query.addPropertyName(r'placeSignatureMd5');
     });
   }
 

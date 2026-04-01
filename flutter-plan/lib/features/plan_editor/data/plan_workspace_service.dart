@@ -4,32 +4,34 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/services/route_planning_service.dart';
+import '../../plan/domain/models/plan_handle.dart';
 import '../../plan/domain/models/travel_plan.dart';
 
 class PlanWorkspaceEntry {
   const PlanWorkspaceEntry({
-    required this.draftId,
+    required this.handle,
     required this.title,
-    required this.sourceType,
     required this.locationCount,
     required this.locationNames,
     required this.updatedAt,
     required this.planJson,
-    this.sourcePlanId,
     this.vroomJson,
     this.editorMetaJson,
   });
 
-  final String draftId;
+  final PlanHandle handle;
   final String title;
-  final String sourceType;
-  final String? sourcePlanId;
   final int locationCount;
   final List<String> locationNames;
   final DateTime updatedAt;
   final String planJson;
   final String? vroomJson;
   final String? editorMetaJson;
+
+  String get draftId => handle.draftId;
+  String get sourceType => planOriginToRaw(handle.origin);
+  String? get sourcePlanId => handle.sourcePlanId;
+  int? get savedPlanId => handle.savedPlanId;
 
   TravelPlan get plan {
     final decoded = jsonDecode(planJson);
@@ -70,10 +72,8 @@ class PlanWorkspaceEntry {
   }
 
   Map<String, dynamic> toJson() => {
-        'draftId': draftId,
+        'handle': handle.toJson(),
         'title': title,
-        'sourceType': sourceType,
-        if (sourcePlanId != null) 'sourcePlanId': sourcePlanId,
         'locationCount': locationCount,
         'locationNames': locationNames,
         'updatedAt': updatedAt.toIso8601String(),
@@ -84,15 +84,20 @@ class PlanWorkspaceEntry {
 
   factory PlanWorkspaceEntry.fromJson(Map<String, dynamic> json) {
     final rawNames = json['locationNames'] as List? ?? const [];
+    final rawHandle = json['handle'];
+    final handle = rawHandle is Map<String, dynamic>
+        ? PlanHandle.fromJson(rawHandle)
+        : rawHandle is Map
+            ? PlanHandle.fromJson(Map<String, dynamic>.from(rawHandle))
+            : PlanHandle.fromJson({
+                'draftId': json['draftId'],
+                'origin': json['sourceType'],
+                'sourcePlanId': json['sourcePlanId'],
+                'savedPlanId': json['savedPlanId'],
+              });
     return PlanWorkspaceEntry(
-      draftId: '${json['draftId'] ?? ''}',
+      handle: handle,
       title: '${json['title'] ?? '未命名计划'}',
-      sourceType: '${json['sourceType'] ?? 'input'}',
-      sourcePlanId: json['sourcePlanId'] == null
-          ? null
-          : '${json['sourcePlanId']}'.trim().isEmpty
-              ? null
-              : '${json['sourcePlanId']}',
       locationCount: (json['locationCount'] as num?)?.toInt() ?? 0,
       locationNames: rawNames.map((e) => '$e').toList(growable: false),
       updatedAt: DateTime.tryParse('${json['updatedAt'] ?? ''}') ??
@@ -110,7 +115,6 @@ class PlanWorkspaceService {
   static final PlanWorkspaceService instance = PlanWorkspaceService._();
 
   static const _kStorageKey = 'plan_workspace_entries_v2';
-  static const _kMaxEntries = 12;
 
   String generateDraftId() =>
       'draft_${DateTime.now().microsecondsSinceEpoch.toString()}';
@@ -142,26 +146,39 @@ class PlanWorkspaceService {
     return null;
   }
 
+  Future<void> deleteEntry(String draftId) async {
+    final trimmedId = draftId.trim();
+    if (trimmedId.isEmpty) return;
+    final entries =
+        (await listEntries()).where((e) => e.draftId != trimmedId).toList();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _kStorageKey,
+      jsonEncode(entries.map((e) => e.toJson()).toList(growable: false)),
+    );
+  }
+
   Future<PlanWorkspaceEntry> saveBundle({
-    required String draftId,
+    required PlanHandle handle,
     required String title,
-    required String sourceType,
     required TravelPlan plan,
-    String? sourcePlanId,
     VroomResponse? vroomResponse,
     Map<String, dynamic>? editorMeta,
   }) async {
-    final trimmedId = draftId.trim();
+    final trimmedId = handle.draftId.trim();
     if (trimmedId.isEmpty) {
-      throw ArgumentError.value(draftId, 'draftId', 'must not be empty');
+      throw ArgumentError.value(handle.draftId, 'draftId', 'must not be empty');
     }
 
     final activeLocations = plan.locations.where((e) => !e.isDeleted).toList();
     final entry = PlanWorkspaceEntry(
-      draftId: trimmedId,
+      handle: PlanHandle(
+        draftId: trimmedId,
+        origin: handle.origin,
+        sourcePlanId: handle.sourcePlanId,
+        savedPlanId: handle.savedPlanId,
+      ),
       title: title.trim().isEmpty ? plan.title : title.trim(),
-      sourceType: sourceType.trim().isEmpty ? 'input' : sourceType.trim(),
-      sourcePlanId: sourcePlanId?.trim().isEmpty == true ? null : sourcePlanId,
       locationCount: activeLocations.length,
       locationNames: activeLocations.map((e) => e.name).toList(growable: false),
       updatedAt: DateTime.now(),
@@ -170,17 +187,10 @@ class PlanWorkspaceService {
       editorMetaJson: editorMeta == null ? null : jsonEncode(editorMeta),
     );
 
-    final entries =
-        (await listEntries()).where((e) => e.draftId != trimmedId).toList();
-    entries.insert(0, entry);
-    if (entries.length > _kMaxEntries) {
-      entries.removeRange(_kMaxEntries, entries.length);
-    }
-
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _kStorageKey,
-      jsonEncode(entries.map((e) => e.toJson()).toList(growable: false)),
+      jsonEncode([entry.toJson()]),
     );
     return entry;
   }
