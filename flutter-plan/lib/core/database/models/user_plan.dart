@@ -8,7 +8,7 @@ class UserPlan {
   Id id = Isar.autoIncrement;
 
   /// PocketBase 远端 Record ID（同步后填充）
-  @Index(unique: true, replace: true)
+  @Index()
   String? pbRecordId;
 
   late String title;

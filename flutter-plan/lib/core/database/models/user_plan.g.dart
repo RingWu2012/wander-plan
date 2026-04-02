@@ -122,8 +122,8 @@ const UserPlanSchema = CollectionSchema(
     r'pbRecordId': IndexSchema(
       id: 2708545471192877394,
       name: r'pbRecordId',
-      unique: true,
-      replace: true,
+      unique: false,
+      replace: false,
       properties: [
         IndexPropertySchema(
           name: r'pbRecordId',
@@ -353,61 +353,6 @@ List<IsarLinkBase<dynamic>> _userPlanGetLinks(UserPlan object) {
 
 void _userPlanAttach(IsarCollection<dynamic> col, Id id, UserPlan object) {
   object.id = id;
-}
-
-extension UserPlanByIndex on IsarCollection<UserPlan> {
-  Future<UserPlan?> getByPbRecordId(String? pbRecordId) {
-    return getByIndex(r'pbRecordId', [pbRecordId]);
-  }
-
-  UserPlan? getByPbRecordIdSync(String? pbRecordId) {
-    return getByIndexSync(r'pbRecordId', [pbRecordId]);
-  }
-
-  Future<bool> deleteByPbRecordId(String? pbRecordId) {
-    return deleteByIndex(r'pbRecordId', [pbRecordId]);
-  }
-
-  bool deleteByPbRecordIdSync(String? pbRecordId) {
-    return deleteByIndexSync(r'pbRecordId', [pbRecordId]);
-  }
-
-  Future<List<UserPlan?>> getAllByPbRecordId(List<String?> pbRecordIdValues) {
-    final values = pbRecordIdValues.map((e) => [e]).toList();
-    return getAllByIndex(r'pbRecordId', values);
-  }
-
-  List<UserPlan?> getAllByPbRecordIdSync(List<String?> pbRecordIdValues) {
-    final values = pbRecordIdValues.map((e) => [e]).toList();
-    return getAllByIndexSync(r'pbRecordId', values);
-  }
-
-  Future<int> deleteAllByPbRecordId(List<String?> pbRecordIdValues) {
-    final values = pbRecordIdValues.map((e) => [e]).toList();
-    return deleteAllByIndex(r'pbRecordId', values);
-  }
-
-  int deleteAllByPbRecordIdSync(List<String?> pbRecordIdValues) {
-    final values = pbRecordIdValues.map((e) => [e]).toList();
-    return deleteAllByIndexSync(r'pbRecordId', values);
-  }
-
-  Future<Id> putByPbRecordId(UserPlan object) {
-    return putByIndex(r'pbRecordId', object);
-  }
-
-  Id putByPbRecordIdSync(UserPlan object, {bool saveLinks = true}) {
-    return putByIndexSync(r'pbRecordId', object, saveLinks: saveLinks);
-  }
-
-  Future<List<Id>> putAllByPbRecordId(List<UserPlan> objects) {
-    return putAllByIndex(r'pbRecordId', objects);
-  }
-
-  List<Id> putAllByPbRecordIdSync(List<UserPlan> objects,
-      {bool saveLinks = true}) {
-    return putAllByIndexSync(r'pbRecordId', objects, saveLinks: saveLinks);
-  }
 }
 
 extension UserPlanQueryWhereSort on QueryBuilder<UserPlan, UserPlan, QWhere> {
