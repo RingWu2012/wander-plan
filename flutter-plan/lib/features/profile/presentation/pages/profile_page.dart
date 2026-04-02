@@ -12,6 +12,7 @@ import '../../../plan/domain/models/plan_handle.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
 import '../../../plan/domain/models/travel_plan.dart';
 import '../../../plan_editor/data/plan_workspace_service.dart';
+import '../../../plan_editor/domain/models/plan_editor_models.dart';
 import '../../../settings/presentation/pages/settings_page.dart';
 import '../providers/user_plans_provider.dart';
 import '../widgets/plan_share_sheet.dart';
@@ -77,14 +78,10 @@ VroomResponse? _resolveVroom(SavedPlanEntry e, PlanQueryState queryState) {
   return _buildStoredVroom(e);
 }
 
-Map<String, dynamic>? _savedPlanEditorMeta(SavedPlanEntry entry) {
+PlanEditorMeta? _savedPlanEditorMeta(SavedPlanEntry entry) {
   final meta = entry.parseEditorMeta;
   if (meta == null) return null;
-  return {
-    ...meta,
-  }
-    ..remove('savedPlanId')
-    ..remove('lastSavedPlaceSignature');
+  return meta.copyWith(isDirty: false);
 }
 
 class ProfilePage extends ConsumerWidget {

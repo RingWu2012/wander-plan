@@ -53,9 +53,9 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
         queryState.editableDraft != null) {
       return queryState.editableDraft!.globalNote;
     }
-    final value = entry.parseEditorMeta?['globalNote'];
+    final value = entry.parseEditorMeta?.globalNote;
     if (value == null) return null;
-    return '$value';
+    return value;
   }
 
   /// 优先使用运行时完整计划（含 dailyItineraries），回退到 Isar 最小版本。

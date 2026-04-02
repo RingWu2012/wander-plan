@@ -378,9 +378,10 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
       await _applyServerResult(
         plan: plan,
         vroomResponse: result.vroomResponse,
-        draftId: _workspaceService.generateDraftId(),
-        sourceType: 'input',
-        preserveSavedBinding: false,
+        explicitHandle: PlanHandle(
+          draftId: _workspaceService.generateDraftId(),
+          origin: PlanOrigin.input,
+        ),
       );
 
       _analytics.logEvent(
@@ -409,19 +410,13 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
   Future<void> requestPlanRoute({
     int? days,
     List<GeoCandidate>? candidatesOverride,
-    String? draftId,
-    String? sourceType,
-    String? sourcePlanId,
-    bool preserveSavedBinding = true,
+    PlanHandle? handle,
     bool markDirty = false,
   }) async {
     await _generatePlanFromCandidates(
       candidates: candidatesOverride ?? state.selectedCandidates,
       days: days,
-      draftId: draftId,
-      sourceType: sourceType,
-      sourcePlanId: sourcePlanId,
-      preserveSavedBinding: preserveSavedBinding,
+      explicitHandle: handle,
       markDirty: markDirty,
     );
   }
@@ -430,8 +425,21 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     TravelPlan plan, {
     required String classicPlanId,
   }) async {
-    final candidates = plan.locations
-        .where((location) => !location.isDeleted)
+    final locationsById = {
+      for (final location in plan.locations)
+        if (!location.isDeleted) location.id: location,
+    };
+    final orderedIds = <String>[
+      ...plan.orderedPlaceIds.where(locationsById.containsKey),
+      ...plan.dailyItineraries
+          .expand((day) => day.locationIds)
+          .where(locationsById.containsKey),
+      ...locationsById.keys,
+    ];
+    final seen = <String>{};
+    final candidates = orderedIds
+        .where(seen.add)
+        .map((id) => locationsById[id]!)
         .map(
           (location) => GeoCandidate(
             name: location.name,
@@ -450,10 +458,11 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     return _generatePlanFromCandidates(
       candidates: candidates,
       days: plan.dailyItineraries.isEmpty ? 1 : plan.dailyItineraries.length,
-      draftId: _workspaceService.generateDraftId(),
-      sourceType: 'classic',
-      sourcePlanId: classicPlanId,
-      preserveSavedBinding: false,
+      explicitHandle: PlanHandle(
+        draftId: _workspaceService.generateDraftId(),
+        origin: PlanOrigin.classic,
+        sourcePlanId: classicPlanId,
+      ),
     );
   }
 
@@ -461,7 +470,7 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
   Future<bool> loadPlan(
     TravelPlan plan, {
     VroomResponse? vroomResponse,
-    Map<String, dynamic>? editorMeta,
+    PlanEditorMeta? editorMeta,
     PlanHandle? handle,
   }) async {
     await _applyServerResult(
@@ -469,7 +478,6 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
       vroomResponse: vroomResponse,
       editorMeta: editorMeta,
       explicitHandle: handle,
-      preserveSavedBinding: false,
     );
     return true;
   }
@@ -761,14 +769,9 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     required TravelPlan plan,
     VroomResponse? vroomResponse,
     EditableDraft? carryNotes,
-    Map<String, dynamic>? editorMeta,
+    PlanEditorMeta? editorMeta,
     int nextRevision = 0,
     PlanHandle? explicitHandle,
-    String? draftId,
-    String? sourceType,
-    String? sourcePlanId,
-    bool preserveSavedBinding = true,
-    int? overrideSavedPlanId,
     bool markDirty = false,
   }) async {
     final snapshot = ServerSnapshot.fromPlan(
@@ -779,9 +782,7 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
 
     var draft = EditableDraft.fromSnapshot(snapshot);
 
-    if (editorMeta != null) {
-      draft = _mergeEditorMeta(draft, editorMeta);
-    }
+    if (editorMeta != null) draft = editorMeta.applyToDraft(draft);
 
     if (carryNotes != null) {
       draft = draft.copyWith(
@@ -843,18 +844,10 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
       placeCount: draft.placeOrder.length,
       dayCuts: dayCuts,
     );
-    final nextHandle = explicitHandle ??
-        _resolveHandle(
-          plan: basePlan,
-          explicitDraftId: draftId,
-          explicitSourcePlanId: sourcePlanId,
-          nextOrigin: _resolveOrigin(
-            explicitSourceType: sourceType,
-            plan: plan,
-          ),
-          preserveSavedBinding: preserveSavedBinding,
-          overrideSavedPlanId: overrideSavedPlanId,
-        );
+    final nextHandle = _resolveHandle(
+      plan: basePlan,
+      explicitHandle: explicitHandle,
+    );
     final nextActiveDayIndex = _activeDayIndexForSelection(
       draft: draft,
       fallback: state.activeDayIndex,
@@ -1175,10 +1168,7 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
   Future<bool> _generatePlanFromCandidates({
     required List<GeoCandidate> candidates,
     int? days,
-    String? draftId,
-    String? sourceType,
-    String? sourcePlanId,
-    bool preserveSavedBinding = true,
+    PlanHandle? explicitHandle,
     bool markDirty = false,
   }) async {
     if (candidates.isEmpty) return false;
@@ -1191,9 +1181,10 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
 
     try {
       final numDays = days ?? state.dayCount.clamp(1, 30);
+      final requestHandle = explicitHandle ?? state.handle;
       debugPrint(
         '[PlanQueryProvider] generate start places=${candidates.length} '
-        'days=$numDays source=${sourceType ?? planOriginToRaw(state.handle?.origin ?? PlanOrigin.input)} '
+        'days=$numDays source=${planOriginToRaw(requestHandle?.origin ?? PlanOrigin.input)} '
         'names=${candidates.map((e) => e.name).join(" -> ")}',
       );
       final result = await _repo.planRoute(candidates, days: numDays);
@@ -1248,10 +1239,7 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
       await _applyServerResult(
         plan: plan,
         vroomResponse: vroom,
-        draftId: draftId,
-        sourceType: sourceType,
-        sourcePlanId: sourcePlanId,
-        preserveSavedBinding: preserveSavedBinding,
+        explicitHandle: explicitHandle,
         markDirty: markDirty,
       );
       return true;
@@ -1272,53 +1260,25 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
 
   PlanHandle _resolveHandle({
     required TravelPlan plan,
-    required String? explicitDraftId,
-    required String? explicitSourcePlanId,
-    required PlanOrigin nextOrigin,
-    required bool preserveSavedBinding,
-    int? overrideSavedPlanId,
+    PlanHandle? explicitHandle,
   }) {
-    final draftId = _resolveDraftId(explicitDraftId: explicitDraftId);
-    final sourcePlanId = _resolveSourcePlanId(
-      explicitSourcePlanId: explicitSourcePlanId,
-      nextOrigin: nextOrigin,
+    final raw = explicitHandle ?? state.handle;
+    final origin = raw?.origin ?? _defaultOriginForPlan(plan);
+    final draftId = _normalizeDraftId(raw?.draftId);
+    final sourcePlanId = _normalizeSourcePlanId(
+      sourcePlanId: raw?.sourcePlanId,
       plan: plan,
     );
-    final savedPlanId = _resolveSavedPlanId(
-      nextOrigin: nextOrigin,
-      nextSourcePlanId: sourcePlanId,
-      preserveExisting: preserveSavedBinding,
-      overrideSavedPlanId: overrideSavedPlanId,
-    );
-
+    final savedPlanId =
+        raw?.savedPlanId ?? (origin == PlanOrigin.saved
+            ? int.tryParse(sourcePlanId ?? '')
+            : null);
     return PlanHandle(
       draftId: draftId,
-      origin: nextOrigin,
+      origin: origin,
       sourcePlanId: sourcePlanId,
       savedPlanId: savedPlanId,
     );
-  }
-
-  int? _resolveSavedPlanId({
-    required PlanOrigin nextOrigin,
-    required String? nextSourcePlanId,
-    required bool preserveExisting,
-    int? overrideSavedPlanId,
-  }) {
-    if (overrideSavedPlanId != null) {
-      return overrideSavedPlanId;
-    }
-
-    if (preserveExisting) {
-      final existing = state.handle?.savedPlanId;
-      if (existing != null) return existing;
-    }
-
-    if (nextOrigin == PlanOrigin.saved) {
-      return int.tryParse(nextSourcePlanId ?? '');
-    }
-
-    return null;
   }
 
   bool _shouldPersistWorkspace() {
@@ -1370,37 +1330,22 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     });
   }
 
-  String _resolveDraftId({
-    required String? explicitDraftId,
-  }) {
-    final raw = explicitDraftId?.trim();
+  String _normalizeDraftId(String? draftId) {
+    final raw = draftId?.trim();
     if (raw != null && raw.isNotEmpty) return raw;
-    final current = state.handle?.draftId.trim();
-    if (current != null && current.isNotEmpty) return current;
     return _workspaceService.generateDraftId();
   }
 
-  PlanOrigin _resolveOrigin({
-    required String? explicitSourceType,
-    required TravelPlan plan,
-  }) {
-    final raw = explicitSourceType?.trim();
-    if (raw != null && raw.isNotEmpty) return planOriginFromRaw(raw);
-    final current = state.handle?.origin;
-    if (current != null) return current;
+  PlanOrigin _defaultOriginForPlan(TravelPlan plan) {
     return plan.userId == 'system' ? PlanOrigin.classic : PlanOrigin.input;
   }
 
-  String? _resolveSourcePlanId({
-    required String? explicitSourcePlanId,
-    required PlanOrigin nextOrigin,
+  String? _normalizeSourcePlanId({
+    required String? sourcePlanId,
     required TravelPlan plan,
   }) {
-    final raw = explicitSourcePlanId?.trim();
+    final raw = sourcePlanId?.trim();
     if (raw != null && raw.isNotEmpty) return raw;
-    if (nextOrigin == PlanOrigin.input) return plan.id;
-    final current = state.handle?.sourcePlanId?.trim();
-    if (current != null && current.isNotEmpty) return current;
     return plan.id;
   }
 
@@ -1426,60 +1371,14 @@ class PlanQueryNotifier extends StateNotifier<PlanQueryState> {
     _ref.invalidate(recentPlanDraftsProvider);
   }
 
-  Map<String, dynamic>? _buildSavedPlanEditorMeta(EditableDraft? draft) {
+  PlanEditorMeta? _buildSavedPlanEditorMeta(EditableDraft? draft) {
     if (draft == null) return null;
-    return {
-      'globalNote': draft.globalNote,
-      'dayNotes': draft.dayNotes.map((k, v) => MapEntry('$k', v)),
-      'placeNotes': draft.placeNotes,
-      'isDirty': false,
-    };
+    return PlanEditorMeta.fromDraft(draft, isDirty: false);
   }
 
-  Map<String, dynamic>? _buildWorkspaceEditorMeta(EditableDraft? draft) {
-    final base = _buildSavedPlanEditorMeta(draft);
-    if (base == null) return null;
-    return {
-      ...base,
-      'isDirty': draft!.isDirty,
-    };
-  }
-
-  EditableDraft _mergeEditorMeta(
-    EditableDraft draft,
-    Map<String, dynamic> editorMeta,
-  ) {
-    final globalNote = '${editorMeta['globalNote'] ?? draft.globalNote}';
-    final rawDayNotes = editorMeta['dayNotes'];
-    final rawPlaceNotes = editorMeta['placeNotes'];
-
-    final dayNotes = {...draft.dayNotes};
-    if (rawDayNotes is Map) {
-      for (final entry in rawDayNotes.entries) {
-        final day = int.tryParse('${entry.key}');
-        if (day == null) continue;
-        final note = '${entry.value ?? ''}';
-        if (note.trim().isEmpty) continue;
-        dayNotes[day] = note;
-      }
-    }
-
-    final placeNotes = {...draft.placeNotes};
-    if (rawPlaceNotes is Map) {
-      for (final entry in rawPlaceNotes.entries) {
-        final placeId = '${entry.key}';
-        final note = '${entry.value ?? ''}';
-        if (placeId.trim().isEmpty || note.trim().isEmpty) continue;
-        placeNotes[placeId] = note;
-      }
-    }
-
-    return draft.copyWith(
-      globalNote: globalNote,
-      dayNotes: dayNotes,
-      placeNotes: placeNotes,
-      isDirty: editorMeta['isDirty'] == true,
-    );
+  PlanEditorMeta? _buildWorkspaceEditorMeta(EditableDraft? draft) {
+    if (draft == null) return null;
+    return PlanEditorMeta.fromDraft(draft);
   }
 
   /// 将 VroomResponse 转为 DailyItinerary 列表（每辆车 = 每天）

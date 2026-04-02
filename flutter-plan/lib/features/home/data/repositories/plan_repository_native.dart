@@ -14,6 +14,7 @@ import '../../../../core/services/geo_search_service.dart';
 import '../../../../core/services/route_planning_service.dart';
 import '../../../plan/domain/models/travel_plan.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
+import '../../../plan_editor/domain/models/plan_editor_models.dart';
 
 // ─────────────────────────────────────────────────────────────
 // 结果数据类
@@ -69,7 +70,7 @@ class PlanUpsertRequest {
   final int? savedPlanId;
   final String? queryKeyword;
   final VroomResponse? vroomResponse;
-  final Map<String, dynamic>? editorMeta;
+  final PlanEditorMeta? editorMeta;
 }
 
 class PlanUpsertResult {
@@ -218,7 +219,7 @@ class PlanRepository {
     );
     final routesJson = jsonEncode({
       if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
-      if (editorMeta != null) 'editorMeta': editorMeta,
+      if (editorMeta != null) 'editorMeta': editorMeta.toJson(),
     });
     final dailyItinerariesJson = jsonEncode(
       planForStorage.dailyItineraries.map((d) => d.toJson()).toList(),

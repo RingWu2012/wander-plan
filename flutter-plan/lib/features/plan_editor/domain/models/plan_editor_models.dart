@@ -162,9 +162,24 @@ class ServerSnapshot {
       return ids;
     }
 
-    final orderFromApi = mapNamesToIds(vroomResponse?.order ?? const []);
     final defaultOrder = places.map((e) => e.id).toList();
     final placeIdSet = {for (final p in places) p.id};
+    List<String> mergeWithDefaultOrder(List<String> preferred) {
+      if (preferred.isEmpty) return defaultOrder;
+      final merged = <String>[];
+      final seen = <String>{};
+      for (final id in preferred) {
+        if (!placeIdSet.contains(id)) continue;
+        if (seen.add(id)) merged.add(id);
+      }
+      for (final id in defaultOrder) {
+        if (seen.add(id)) merged.add(id);
+      }
+      return merged;
+    }
+
+    final orderFromApi =
+        mergeWithDefaultOrder(mapNamesToIds(vroomResponse?.order ?? const []));
     final orderFromPlan = <String>[
       ...plan.orderedPlaceIds.where(placeIdSet.contains),
       ...defaultOrder.where((id) => !plan.orderedPlaceIds.contains(id)),
@@ -431,6 +446,94 @@ class EditableDraft {
       placeNotes: (json['placeNotes'] as Map? ?? const {})
           .map((k, v) => MapEntry('$k', '${v ?? ''}')),
       isDirty: json['isDirty'] == true,
+    );
+  }
+}
+
+class PlanEditorMeta {
+  const PlanEditorMeta({
+    this.globalNote = '',
+    this.dayNotes = const {},
+    this.placeNotes = const {},
+    this.isDirty = false,
+  });
+
+  final String globalNote;
+  final Map<int, String> dayNotes;
+  final Map<String, String> placeNotes;
+  final bool isDirty;
+
+  PlanEditorMeta copyWith({
+    String? globalNote,
+    Map<int, String>? dayNotes,
+    Map<String, String>? placeNotes,
+    bool? isDirty,
+  }) {
+    return PlanEditorMeta(
+      globalNote: globalNote ?? this.globalNote,
+      dayNotes: dayNotes ?? this.dayNotes,
+      placeNotes: placeNotes ?? this.placeNotes,
+      isDirty: isDirty ?? this.isDirty,
+    );
+  }
+
+  factory PlanEditorMeta.fromDraft(
+    EditableDraft draft, {
+    bool? isDirty,
+  }) {
+    return PlanEditorMeta(
+      globalNote: draft.globalNote,
+      dayNotes: draft.dayNotes,
+      placeNotes: draft.placeNotes,
+      isDirty: isDirty ?? draft.isDirty,
+    );
+  }
+
+  factory PlanEditorMeta.fromJson(Map<String, dynamic> json) {
+    final rawDayNotes = json['dayNotes'];
+    final parsedDayNotes = <int, String>{};
+    if (rawDayNotes is Map) {
+      for (final entry in rawDayNotes.entries) {
+        final day = int.tryParse('${entry.key}');
+        if (day == null) continue;
+        final note = '${entry.value ?? ''}';
+        if (note.trim().isEmpty) continue;
+        parsedDayNotes[day] = note;
+      }
+    }
+
+    final rawPlaceNotes = json['placeNotes'];
+    final parsedPlaceNotes = <String, String>{};
+    if (rawPlaceNotes is Map) {
+      for (final entry in rawPlaceNotes.entries) {
+        final placeId = '${entry.key}';
+        final note = '${entry.value ?? ''}';
+        if (placeId.trim().isEmpty || note.trim().isEmpty) continue;
+        parsedPlaceNotes[placeId] = note;
+      }
+    }
+
+    return PlanEditorMeta(
+      globalNote: '${json['globalNote'] ?? ''}',
+      dayNotes: parsedDayNotes,
+      placeNotes: parsedPlaceNotes,
+      isDirty: json['isDirty'] == true,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'globalNote': globalNote,
+        'dayNotes': dayNotes.map((k, v) => MapEntry('$k', v)),
+        'placeNotes': placeNotes,
+        'isDirty': isDirty,
+      };
+
+  EditableDraft applyToDraft(EditableDraft draft) {
+    return draft.copyWith(
+      globalNote: globalNote,
+      dayNotes: dayNotes,
+      placeNotes: placeNotes,
+      isDirty: isDirty,
     );
   }
 }

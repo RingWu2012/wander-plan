@@ -6,6 +6,7 @@ import '../../../../core/services/route_planning_service.dart';
 import '../../../../core/services/pocketbase_service.dart';
 import '../../../plan/domain/models/travel_plan.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
+import '../../../plan_editor/domain/models/plan_editor_models.dart';
 
 // ─────────────────────────────────────────────────────────────
 // 结果数据类（与 native 版本相同接口）
@@ -61,7 +62,7 @@ class PlanUpsertRequest {
   final int? savedPlanId;
   final String? queryKeyword;
   final VroomResponse? vroomResponse;
-  final Map<String, dynamic>? editorMeta;
+  final PlanEditorMeta? editorMeta;
 }
 
 class PlanUpsertResult {
@@ -195,7 +196,7 @@ class PlanRepository {
         ),
         'routes_json': jsonEncode({
           if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
-          if (editorMeta != null) 'editorMeta': editorMeta,
+          if (editorMeta != null) 'editorMeta': editorMeta.toJson(),
         }),
         'daily_itineraries_json': jsonEncode(
           planForStorage.dailyItineraries.map((d) => d.toJson()).toList(),

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../../../plan_editor/domain/models/plan_editor_models.dart';
+
 /// 本地保存的旅行计划摘要（平台无关，供 ProfilePage 使用）
 class SavedPlanEntry {
   const SavedPlanEntry({
@@ -90,11 +92,13 @@ class SavedPlanEntry {
     }
   }
 
-  Map<String, dynamic>? get parseEditorMeta {
+  PlanEditorMeta? get parseEditorMeta {
     final bundle = parseRoutesBundle;
     final meta = bundle['editorMeta'];
-    if (meta is Map<String, dynamic>) return meta;
-    if (meta is Map) return Map<String, dynamic>.from(meta);
+    if (meta is Map<String, dynamic>) return PlanEditorMeta.fromJson(meta);
+    if (meta is Map) {
+      return PlanEditorMeta.fromJson(Map<String, dynamic>.from(meta));
+    }
     return null;
   }
 }

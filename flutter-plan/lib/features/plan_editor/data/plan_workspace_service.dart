@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/services/route_planning_service.dart';
 import '../../plan/domain/models/plan_handle.dart';
 import '../../plan/domain/models/travel_plan.dart';
+import '../domain/models/plan_editor_models.dart';
 
 class PlanWorkspaceEntry {
   const PlanWorkspaceEntry({
@@ -30,8 +31,6 @@ class PlanWorkspaceEntry {
 
   String get draftId => handle.draftId;
   String get sourceType => planOriginToRaw(handle.origin);
-  String? get sourcePlanId => handle.sourcePlanId;
-  int? get savedPlanId => handle.savedPlanId;
 
   TravelPlan get plan {
     final decoded = jsonDecode(planJson);
@@ -58,13 +57,15 @@ class PlanWorkspaceEntry {
     }
   }
 
-  Map<String, dynamic>? get editorMeta {
+  PlanEditorMeta? get editorMeta {
     final raw = editorMetaJson?.trim();
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is Map<String, dynamic>) return decoded;
-      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      if (decoded is Map<String, dynamic>) return PlanEditorMeta.fromJson(decoded);
+      if (decoded is Map) {
+        return PlanEditorMeta.fromJson(Map<String, dynamic>.from(decoded));
+      }
       return null;
     } catch (_) {
       return null;
@@ -163,7 +164,7 @@ class PlanWorkspaceService {
     required String title,
     required TravelPlan plan,
     VroomResponse? vroomResponse,
-    Map<String, dynamic>? editorMeta,
+    PlanEditorMeta? editorMeta,
   }) async {
     final trimmedId = handle.draftId.trim();
     if (trimmedId.isEmpty) {
@@ -184,7 +185,7 @@ class PlanWorkspaceService {
       updatedAt: DateTime.now(),
       planJson: _stripPlanRoutePoints(plan),
       vroomJson: _stripVroomGeometries(vroomResponse),
-      editorMetaJson: editorMeta == null ? null : jsonEncode(editorMeta),
+      editorMetaJson: editorMeta == null ? null : jsonEncode(editorMeta.toJson()),
     );
 
     final prefs = await SharedPreferences.getInstance();
