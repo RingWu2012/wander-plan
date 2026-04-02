@@ -643,64 +643,6 @@ class RoutePlanningService {
     return result.vroomResponse;
   }
 
-  /// 根据前端可编辑草稿重新计算路线。
-  ///
-  /// 约定后端接口：POST /api/plan/recompute
-  Future<RoutePlanningResult> recomputePlan({
-    String? planId,
-    int? baseRevision,
-    String? travelMode,
-    required List<Map<String, dynamic>> places,
-    required List<String> order,
-    required List<Map<String, dynamic>> dailyAssignments,
-    Map<String, dynamic>? notes,
-  }) async {
-    if (places.isEmpty || order.isEmpty) {
-      return const RoutePlanningResult(errorMessage: '请先添加地点');
-    }
-
-    final body = <String, dynamic>{
-      if (planId != null && planId.trim().isNotEmpty) 'planId': planId.trim(),
-      if (baseRevision != null) 'baseRevision': baseRevision,
-      if (travelMode != null && travelMode.trim().isNotEmpty)
-        'travelMode': travelMode.trim(),
-      'places': places,
-      'order': order,
-      'dailyAssignments': dailyAssignments,
-      if (notes != null) 'notes': notes,
-      'options': {
-        'returnGeometry': true,
-        'geometryPrecision': 5,
-      },
-    };
-
-    try {
-      final response = await _dio.post(
-        '/api/plan/recompute',
-        data: jsonEncode(body),
-      );
-      if (response.statusCode != 200) {
-        return RoutePlanningResult(
-          errorMessage: '服务繁忙，请稍后再试',
-          rawCode: response.statusCode,
-        );
-      }
-      return _parsePlanGenerateResponse(response.data);
-    } on DioException catch (e) {
-      final message = _mapDioError(e);
-      debugPrint('[RoutePlanningService] recompute 请求失败: $message, raw=$e');
-      return RoutePlanningResult(
-        errorMessage: message,
-        rawCode: e.response?.statusCode,
-      );
-    } catch (e) {
-      debugPrint('[RoutePlanningService] recompute 解析失败: $e');
-      return const RoutePlanningResult(
-        errorMessage: '服务繁忙，请稍后再试',
-      );
-    }
-  }
-
   /// 调用 VROOM API 规划多天路线。
   ///
   /// - [places]    : 所有兴趣点坐标 [{name, lat, lon}]
