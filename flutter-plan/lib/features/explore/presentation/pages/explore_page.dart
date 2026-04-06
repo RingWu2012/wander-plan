@@ -280,9 +280,11 @@ class _PlanGridCard extends StatelessWidget {
     final theme = Theme.of(context);
     final gradients = planGradientColors(plan.id);
     final emoji = planEmoji(plan.id);
-    final coverUrl = resolveClassicPlanCoverUrl(
-      plan.coverImage,
+    final coverUrl = resolvePreferredClassicPlanCover(
+      plan: plan.plan,
+      coverImage: plan.coverImage,
       fallback: plan.plan.coverImage,
+      planTitle: plan.title,
     );
     final days = _planDays(plan);
     final places =

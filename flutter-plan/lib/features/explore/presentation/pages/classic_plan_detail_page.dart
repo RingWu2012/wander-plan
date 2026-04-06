@@ -21,9 +21,11 @@ class ClassicPlanDetailPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final gradients = planGradientColors(displayPlan.id);
     final emoji = planEmoji(displayPlan.id);
-    final coverUrl = resolveClassicPlanCoverUrl(
-      displayPlan.coverImage,
+    final coverUrl = resolvePreferredClassicPlanCover(
+      plan: displayPlan.plan,
+      coverImage: displayPlan.coverImage,
       fallback: displayPlan.plan.coverImage,
+      planTitle: displayPlan.title,
     );
     final galleryImages = _buildGalleryImages(displayPlan.plan);
     final previewImages = _buildPreviewImages(

@@ -54,6 +54,116 @@ String formatCount(int n) {
   return n.toString();
 }
 
+String? resolvePreferredClassicPlanCover({
+  required TravelPlan plan,
+  String? coverImage,
+  String? fallback,
+  String? planTitle,
+}) {
+  final locationNameById = {
+    for (final location in plan.locations) location.id: location.name,
+  };
+  final candidates = <_ClassicCoverCandidate>[];
+  var order = 0;
+
+  void addCandidate(
+    String? url, {
+    String? title,
+    String? relationType,
+    String? context,
+    int sourceBoost = 0,
+  }) {
+    final resolvedUrl = resolveClassicPlanCoverUrl(url);
+    if (resolvedUrl == null || resolvedUrl.trim().isEmpty) {
+      return;
+    }
+    candidates.add(
+      _ClassicCoverCandidate(
+        url: resolvedUrl,
+        text: [
+          if (title != null && title.trim().isNotEmpty) title.trim(),
+          if (context != null && context.trim().isNotEmpty) context.trim(),
+          if (planTitle != null && planTitle.trim().isNotEmpty)
+            planTitle.trim(),
+        ].join(' '),
+        relationType: relationType,
+        sourceBoost: sourceBoost,
+        order: order++,
+      ),
+    );
+  }
+
+  addCandidate(
+    coverImage,
+    title: planTitle,
+    relationType: 'cover',
+    sourceBoost: 8,
+  );
+  addCandidate(
+    fallback,
+    title: planTitle,
+    relationType: 'cover',
+    sourceBoost: 6,
+  );
+
+  for (final image in plan.galleryImages) {
+    addCandidate(
+      image.url,
+      title: image.title,
+      relationType: image.relationType,
+      sourceBoost: 3,
+    );
+  }
+
+  plan.locationImages.forEach((locationId, images) {
+    final locationName = locationNameById[locationId];
+    for (final image in images) {
+      addCandidate(
+        image.url,
+        title: image.title,
+        relationType: image.relationType,
+        context: locationName,
+        sourceBoost: 5,
+      );
+    }
+  });
+
+  for (final location in plan.locations) {
+    for (final image in location.images) {
+      addCandidate(
+        image.url,
+        title: image.title,
+        relationType: image.relationType,
+        context: location.name,
+        sourceBoost: 4,
+      );
+    }
+  }
+
+  if (candidates.isEmpty) {
+    return null;
+  }
+
+  final deduped = <String, _ClassicCoverCandidate>{};
+  for (final candidate in candidates) {
+    final existing = deduped[candidate.url];
+    if (existing == null ||
+        _scoreClassicCoverCandidate(candidate) >
+            _scoreClassicCoverCandidate(existing)) {
+      deduped[candidate.url] = candidate;
+    }
+  }
+
+  final ranked = deduped.values.toList(growable: false)
+    ..sort((left, right) {
+      final byScore = _scoreClassicCoverCandidate(right)
+          .compareTo(_scoreClassicCoverCandidate(left));
+      if (byScore != 0) return byScore;
+      return left.order.compareTo(right.order);
+    });
+  return ranked.first.url;
+}
+
 String? resolveClassicPlanCoverUrl(String? coverImage, {String? fallback}) {
   final raw = _firstNonBlank(coverImage, fallback);
   if (raw == null) {
@@ -132,6 +242,145 @@ String? _firstNonBlank(String? primary, String? fallback) {
     return fallback.trim();
   }
   return null;
+}
+
+const _kScenicKeywords = [
+  '山',
+  '湖',
+  '海',
+  '江',
+  '河',
+  '湾',
+  '峡',
+  '谷',
+  '林',
+  '森林',
+  '草原',
+  '雪山',
+  '瀑布',
+  '公园',
+  '湿地',
+  '海岸',
+  '沙滩',
+  '岛',
+  '日出',
+  '日落',
+  '风景',
+  '景区',
+  'scenic',
+  'mount',
+  'mountain',
+  'lake',
+  'river',
+  'bay',
+  'canyon',
+  'waterfall',
+  'forest',
+  'beach',
+  'coast',
+  'island',
+  'park',
+];
+
+const _kLandmarkKeywords = [
+  '塔',
+  '桥',
+  '城堡',
+  '宫',
+  '宫殿',
+  '寺',
+  '庙',
+  '教堂',
+  '纪念碑',
+  '博物馆',
+  '广场',
+  '楼',
+  'tower',
+  'bridge',
+  'castle',
+  'palace',
+  'temple',
+  'church',
+  'cathedral',
+  'monument',
+  'museum',
+  'landmark',
+];
+
+const _kNegativeCoverKeywords = [
+  '酒店',
+  '宾馆',
+  '餐厅',
+  '饭店',
+  '咖啡',
+  '商场',
+  '超市',
+  '店',
+  '室内',
+  '客房',
+  '大堂',
+  '菜单',
+  'hotel',
+  'restaurant',
+  'cafe',
+  'coffee',
+  'mall',
+  'shop',
+  'store',
+  'interior',
+  'room',
+  'lobby',
+  'menu',
+  'airport',
+  'station',
+];
+
+int _scoreClassicCoverCandidate(_ClassicCoverCandidate candidate) {
+  final text = candidate.text.toLowerCase();
+  var score = candidate.sourceBoost;
+
+  if (_containsAnyKeyword(text, _kScenicKeywords)) {
+    score += 120;
+  }
+  if (_containsAnyKeyword(text, _kLandmarkKeywords)) {
+    score += 110;
+  }
+  if (_containsAnyKeyword(text, _kNegativeCoverKeywords)) {
+    score -= 160;
+  }
+  if (candidate.relationType == 'cover') {
+    score += 14;
+  }
+  if (candidate.relationType == 'location') {
+    score += 10;
+  }
+
+  return score;
+}
+
+bool _containsAnyKeyword(String text, List<String> keywords) {
+  for (final keyword in keywords) {
+    if (text.contains(keyword)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+class _ClassicCoverCandidate {
+  const _ClassicCoverCandidate({
+    required this.url,
+    required this.text,
+    required this.sourceBoost,
+    required this.order,
+    this.relationType,
+  });
+
+  final String url;
+  final String text;
+  final String? relationType;
+  final int sourceBoost;
+  final int order;
 }
 
 String effectiveRouteType(TravelPlan plan) {
