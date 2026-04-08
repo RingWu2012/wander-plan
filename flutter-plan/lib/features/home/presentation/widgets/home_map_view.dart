@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui';
+import 'dart:ui' as ui;
 
 import 'package:apple_maps_flutter/apple_maps_flutter.dart' as amap;
 import 'package:flutter/foundation.dart';
@@ -67,10 +67,14 @@ class _HomeMapViewState extends State<HomeMapView> {
   bool _mapReady = false;
   String? _lastViewportSignature;
   String? _lastApplePolylineSignature;
+  Map<String, amap.BitmapDescriptor> _appleAnnotationIcons = const {};
+  String? _lastAppleAnnotationSignature;
+  int _appleAnnotationRequestId = 0;
 
   @override
   void initState() {
     super.initState();
+    unawaited(_ensureAppleAnnotationIcons());
   }
 
   @override
@@ -84,6 +88,9 @@ class _HomeMapViewState extends State<HomeMapView> {
     final nextPlaces = _buildPlaceSignature(widget.places);
     final routeChanged = oldRoute != nextRoute;
     final placesChanged = oldPlaces != nextPlaces;
+    final fullscreenChanged = oldWidget.isFullscreen != widget.isFullscreen;
+    final currentLocationChanged =
+        !_sameNullablePoint(oldWidget.currentLocation, widget.currentLocation);
     if (mapImplementationChanged || routeChanged || placesChanged) {
       debugPrint(
         '[HomeMapView] didUpdateWidget platform=${defaultTargetPlatform.name} '
@@ -99,9 +106,22 @@ class _HomeMapViewState extends State<HomeMapView> {
         _lastViewportSignature = null;
       }
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_syncViewport());
-    });
+    if (mapImplementationChanged || placesChanged) {
+      unawaited(_ensureAppleAnnotationIcons());
+    }
+
+    final shouldSyncViewport = mapImplementationChanged ||
+        routeChanged ||
+        placesChanged ||
+        fullscreenChanged ||
+        (currentLocationChanged &&
+            widget.routePoints.isEmpty &&
+            widget.places.isEmpty);
+    if (shouldSyncViewport) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_syncViewport());
+      });
+    }
   }
 
   @override
@@ -314,9 +334,11 @@ class _HomeMapViewState extends State<HomeMapView> {
         amap.Annotation(
           annotationId: amap.AnnotationId('place_${marker.index}'),
           position: _toApplePoint(marker.coordinate),
-          icon: amap.BitmapDescriptor.markerAnnotationWithHue(
-            amap.BitmapDescriptor.hueBlue,
-          ),
+          anchor: const Offset(0.5, 1.0),
+          icon: _appleAnnotationIcons['place_${marker.index}'] ??
+              amap.BitmapDescriptor.markerAnnotationWithHue(
+                amap.BitmapDescriptor.hueBlue,
+              ),
           infoWindow: amap.InfoWindow(
             title: marker.name,
             snippet: '第 ${marker.index} 站',
@@ -359,6 +381,33 @@ class _HomeMapViewState extends State<HomeMapView> {
     if (!mounted) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_centerOnCurrentLocation());
+    });
+  }
+
+  Future<void> _ensureAppleAnnotationIcons() async {
+    final signature = _buildAppleAnnotationSignature(widget.places);
+    if (_lastAppleAnnotationSignature == signature) return;
+    _lastAppleAnnotationSignature = signature;
+
+    if (!widget.usePlatformNativeMap || widget.places.isEmpty) {
+      if (_appleAnnotationIcons.isNotEmpty && mounted) {
+        setState(() {
+          _appleAnnotationIcons = const {};
+        });
+      }
+      return;
+    }
+
+    final requestId = ++_appleAnnotationRequestId;
+    final icons = <String, amap.BitmapDescriptor>{};
+    for (final marker in widget.places) {
+      final bytes = await _buildAppleMarkerBytes(marker.index);
+      icons['place_${marker.index}'] = amap.BitmapDescriptor.fromBytes(bytes);
+    }
+
+    if (!mounted || requestId != _appleAnnotationRequestId) return;
+    setState(() {
+      _appleAnnotationIcons = icons;
     });
   }
 
@@ -480,6 +529,10 @@ class _HomeMapViewState extends State<HomeMapView> {
     return '$routeSeed::$markerSeed::$currentSeed::${widget.isFullscreen ? 1 : 0}';
   }
 
+  String _buildAppleAnnotationSignature(List<HomeMapPlaceMarker> places) {
+    return places.map((marker) => '${marker.index}:${marker.name}').join('|');
+  }
+
   String _buildRouteSignature(List<HomeMapCoordinate> points) {
     return points
         .map(
@@ -552,6 +605,82 @@ class _HomeMapViewState extends State<HomeMapView> {
   amap.LatLng _toApplePoint(HomeMapCoordinate point) {
     return amap.LatLng(point.latitude, point.longitude);
   }
+
+  bool _sameNullablePoint(
+    HomeMapCoordinate? a,
+    HomeMapCoordinate? b,
+  ) {
+    if (a == null || b == null) return a == b;
+    return (a.latitude - b.latitude).abs() < 1e-9 &&
+        (a.longitude - b.longitude).abs() < 1e-9;
+  }
+
+  Future<Uint8List> _buildAppleMarkerBytes(int index) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    final label = '第$index站';
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 18,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.2,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    const horizontalPadding = 16.0;
+    const bubbleHeight = 34.0;
+    const tailHeight = 10.0;
+    const tailHalfWidth = 8.0;
+    final bubbleWidth =
+        math.max(62.0, textPainter.width + horizontalPadding * 2);
+    const totalHeight = bubbleHeight + tailHeight;
+    final bubbleRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, bubbleWidth, bubbleHeight),
+      const Radius.circular(17),
+    );
+    final path = Path()..addRRect(bubbleRect);
+    path.moveTo(bubbleWidth / 2 - tailHalfWidth, bubbleHeight - 1);
+    path.lineTo(bubbleWidth / 2, totalHeight);
+    path.lineTo(bubbleWidth / 2 + tailHalfWidth, bubbleHeight - 1);
+    path.close();
+
+    final shadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.18)
+      ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 8);
+    final fillPaint = Paint()
+      ..shader = const LinearGradient(
+        colors: [Color(0xFF63B7FF), Color(0xFF2E7CF6)],
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+      ).createShader(Rect.fromLTWH(0, 0, bubbleWidth, bubbleHeight));
+    final strokePaint = Paint()
+      ..color = Colors.white.withValues(alpha: 0.96)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2;
+
+    canvas.drawPath(path.shift(const Offset(0, 2)), shadowPaint);
+    canvas.drawPath(path, fillPaint);
+    canvas.drawPath(path, strokePaint);
+    textPainter.paint(
+      canvas,
+      Offset(
+        (bubbleWidth - textPainter.width) / 2,
+        (bubbleHeight - textPainter.height) / 2 - 1,
+      ),
+    );
+
+    final image = await recorder
+        .endRecording()
+        .toImage(bubbleWidth.ceil(), totalHeight.ceil());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData!.buffer.asUint8List();
+  }
 }
 
 class _MapIconButton extends StatelessWidget {
@@ -584,7 +713,7 @@ class _MapIconButton extends StatelessWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),
         child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+          filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
           child: Material(
             color: buttonColor,
             child: InkWell(

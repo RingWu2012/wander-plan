@@ -49,9 +49,7 @@ class _HomePageState extends ConsumerState<HomePage> {
           );
         }
       });
-      if (defaultTargetPlatform != TargetPlatform.iOS) {
-        unawaited(_goToCurrentLocation());
-      }
+      unawaited(_goToCurrentLocation());
     });
   }
 
@@ -173,9 +171,7 @@ class _HomePageState extends ConsumerState<HomePage> {
   List<HomeMapPlaceMarker> _buildPlaceMarkers(PlanQueryState state) {
     final plan = state.selectedPlan;
     if (plan != null) {
-      final locations = plan.locations
-          .where((location) => !location.isDeleted)
-          .toList(growable: false);
+      final locations = _orderedActiveLocations(plan);
       if (locations.isNotEmpty) {
         return [
           for (int i = 0; i < locations.length; i++)
@@ -202,6 +198,49 @@ class _HomePageState extends ConsumerState<HomePage> {
           ),
         ),
     ];
+  }
+
+  List<TravelLocation> _orderedActiveLocations(TravelPlan plan) {
+    final activeLocations = plan.locations
+        .where((location) => !location.isDeleted)
+        .toList(growable: false);
+    if (activeLocations.isEmpty) return const [];
+
+    final byId = {
+      for (final location in activeLocations) location.id: location,
+    };
+    final ordered = <TravelLocation>[];
+    final consumedIds = <String>{};
+
+    void appendLocationId(String? locationId) {
+      if (locationId == null || !consumedIds.add(locationId)) return;
+      final location = byId[locationId];
+      if (location != null) ordered.add(location);
+    }
+
+    for (final locationId in plan.orderedPlaceIds) {
+      appendLocationId(locationId);
+    }
+
+    final sortedDays = plan.dailyItineraries.toList(growable: false)
+      ..sort((a, b) => a.day.compareTo(b.day));
+    for (final day in sortedDays) {
+      for (final locationId in day.locationIds) {
+        appendLocationId(locationId);
+      }
+    }
+
+    final remaining = activeLocations
+        .where((location) => !consumedIds.contains(location.id))
+        .toList();
+    remaining.sort((a, b) {
+      final ao = a.order ?? 1 << 20;
+      final bo = b.order ?? 1 << 20;
+      if (ao != bo) return ao.compareTo(bo);
+      return a.name.compareTo(b.name);
+    });
+    ordered.addAll(remaining);
+    return ordered;
   }
 
   List<HomeMapCoordinate> _buildRoutePoints(

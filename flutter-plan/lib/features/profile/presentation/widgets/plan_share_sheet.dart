@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/services/map_snapshot_service.dart';
 import '../../../../core/services/pocketbase_service.dart';
 import '../../../../core/services/share_service.dart';
 import '../../../../core/widgets/share_poster_widget.dart';
@@ -73,11 +74,15 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
         : bundle['vroom'] is Map
             ? Map<String, dynamic>.from(bundle['vroom'] as Map)
             : null;
+    final orderedPlaceIds = _readStringList(vroom?['order']);
+    final overviewGeometry = _readTrimmedString(vroom?['overviewGeometry']);
     return TravelPlan(
       id: entry.id.toString(),
       title: entry.title,
       userId: 'local',
       routeType: vroom?['routeType'] as String?,
+      orderedPlaceIds: orderedPlaceIds,
+      overviewGeometry: overviewGeometry,
       locations: locs.asMap().entries.map((e) {
         final m = e.value;
         return TravelLocation(
@@ -98,6 +103,20 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
           .map((e) => DailyItinerary.fromJson(Map<String, dynamic>.from(e)))
           .toList(growable: false),
     );
+  }
+
+  List<String> _readStringList(Object? raw) {
+    if (raw is! List) return const [];
+    return raw
+        .map((value) => '$value'.trim())
+        .where((value) => value.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  String? _readTrimmedString(Object? raw) {
+    if (raw is! String) return null;
+    final value = raw.trim();
+    return value.isEmpty ? null : value;
   }
 
   Future<_PreparedPoster?> _preparePosterForShare() async {
@@ -250,6 +269,12 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return null;
     late final OverlayEntry overlayEntry;
+    final plan = _plan;
+    final mapImageBytes = widget.mapImageBytes ??
+        await ref.read(mapSnapshotServiceProvider).captureShareMap(
+              plan: plan,
+              isDarkMode: Theme.of(context).brightness == Brightness.dark,
+            );
 
     // 挂到 Overlay（Offstage 不会触发布局，用 Positioned 超出屏幕外）
     overlayEntry = OverlayEntry(
@@ -259,8 +284,8 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
         child: RepaintBoundary(
           key: key,
           child: SharePosterWidget(
-            plan: _plan,
-            mapImageBytes: widget.mapImageBytes,
+            plan: plan,
+            mapImageBytes: mapImageBytes,
             qrData: qrData,
           ),
         ),
