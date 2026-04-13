@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:math';
+import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -35,10 +36,14 @@ const String _kAuthTokenKey = 'pb_auth_token';
 class PocketBaseService {
   PocketBaseService._();
   static final PocketBaseService instance = PocketBaseService._();
+  static const Duration _kInitNetworkTimeout = Duration(
+    milliseconds: AppEnv.pocketBaseInitTimeoutMs,
+  );
 
   late final PocketBase _pb;
   bool _initialized = false;
   bool _isDeviceAccount = false;
+  Future<void>? _initFuture;
 
   PocketBase get client {
     assert(_initialized, 'PocketBaseService.init() 未调用');
@@ -46,16 +51,25 @@ class PocketBaseService {
   }
 
   bool get isInitialized => _initialized;
-  bool get isSignedIn => _pb.authStore.isValid;
-  bool get isGuestUser => _isDeviceAccount;
+  bool get isSignedIn => _initialized && _pb.authStore.isValid;
+  bool get isGuestUser => _initialized && _isDeviceAccount;
   bool get hasLoggedInUser => isSignedIn && !_isDeviceAccount;
-  String? get currentUserId => _pb.authStore.record?.id;
-  String? get currentUserEmail => _pb.authStore.record?.getStringValue('email');
+  String? get currentUserId =>
+      _initialized ? _pb.authStore.record?.id : null;
+  String? get currentUserEmail =>
+      _initialized ? _pb.authStore.record?.getStringValue('email') : null;
 
   // ── 初始化 ─────────────────────────────────────────────────
 
   Future<void> init() async {
-    if (_initialized) return;
+    if (_initFuture != null) {
+      return _initFuture!;
+    }
+    _initFuture = _doInit();
+    return _initFuture!;
+  }
+
+  Future<void> _doInit() async {
     final prefs = await SharedPreferences.getInstance();
 
     // 从本地恢复 token（持久化登录状态）
@@ -76,7 +90,8 @@ class PocketBaseService {
     }
 
     debugPrint(
-        '[PocketBaseService] 初始化完成，userId=$currentUserId, guest=$isGuestUser');
+      '[PocketBaseService] 初始化完成，userId=$currentUserId, guest=$isGuestUser',
+    );
   }
 
   // ── 设备匿名账号 ───────────────────────────────────────────
@@ -95,7 +110,10 @@ class PocketBaseService {
 
       try {
         // 先尝试登录（账号已存在）
-        await _pb.collection('users').authWithPassword(email, password);
+        await _pb
+            .collection('users')
+            .authWithPassword(email, password)
+            .timeout(_kInitNetworkTimeout);
         _isDeviceAccount = true;
       } catch (_) {
         // 账号不存在 → 注册
@@ -107,8 +125,11 @@ class PocketBaseService {
               'passwordConfirm': password,
               'name': '旅行者_${deviceId.substring(0, 6)}',
             },
-          );
-          await _pb.collection('users').authWithPassword(email, password);
+          ).timeout(_kInitNetworkTimeout);
+          await _pb
+              .collection('users')
+              .authWithPassword(email, password)
+              .timeout(_kInitNetworkTimeout);
           _isDeviceAccount = true;
         } catch (e) {
           debugPrint('[PocketBaseService] 设备账号注册失败: $e');

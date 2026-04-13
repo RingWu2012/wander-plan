@@ -91,8 +91,10 @@ class GeoSearchService {
   late final Dio _dio = Dio(
     BaseOptions(
       baseUrl: _baseUrl,
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout:
+          const Duration(milliseconds: AppEnv.geoApiConnectTimeoutMs),
+      receiveTimeout:
+          const Duration(milliseconds: AppEnv.geoApiReceiveTimeoutMs),
       headers: {'Accept': 'application/json'},
     ),
   );

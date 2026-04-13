@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/constants/app_constants.dart';
@@ -19,8 +21,8 @@ void main() async {
   // 初始化本地数据库
   await IsarService.instance.init();
 
-  // 初始化 PocketBase（自动设备登录）
-  await PocketBaseService.instance.init();
+  // PocketBase 放到后台初始化，避免后端不可用时阻塞应用启动。
+  unawaited(PocketBaseService.instance.init());
 
   // 初始化通知服务
   await NotificationService.instance.init();

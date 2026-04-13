@@ -3,86 +3,17 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/services/route_planning_service.dart';
 import '../../../../core/widgets/main_scaffold.dart';
 import '../../../feedback/presentation/pages/feedback_page.dart';
 import '../../../home/data/repositories/plan_repository.dart';
 import '../../../home/presentation/providers/plan_query_provider.dart';
-import '../../../plan/domain/models/plan_handle.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
-import '../../../plan/domain/models/travel_plan.dart';
 import '../../../plan_editor/data/plan_workspace_service.dart';
-import '../../../plan_editor/domain/models/plan_editor_models.dart';
 import '../../../settings/presentation/pages/settings_page.dart';
 import '../providers/user_plans_provider.dart';
+import '../utils/saved_plan_utils.dart';
+import 'user_plan_detail_page.dart';
 import '../widgets/plan_share_sheet.dart';
-
-TravelPlan _buildStoredPlan(SavedPlanEntry e) {
-  final locs = e.parseLocations;
-  final dailyRaw = e.parseDailyItineraries;
-  final vroom = _buildStoredVroom(e);
-  return TravelPlan(
-    id: e.id.toString(),
-    title: e.title,
-    userId: 'local',
-    routeType: vroom?.routeType,
-    locations: locs.asMap().entries.map((ev) {
-      final m = ev.value;
-      return TravelLocation(
-        id: '${m['id'] ?? 'loc_${ev.key + 1}'}',
-        name: m['name'] as String? ?? '',
-        latitude: (m['lat'] as num?)?.toDouble() ??
-            (m['latitude'] as num?)?.toDouble() ??
-            0.0,
-        longitude: (m['lon'] as num?)?.toDouble() ??
-            (m['longitude'] as num?)?.toDouble() ??
-            0.0,
-        isDeleted: m['isDeleted'] == true,
-        order: (m['order'] as num?)?.toInt(),
-      );
-    }).toList(),
-    routes: [],
-    dailyItineraries: dailyRaw
-        .map((e) => DailyItinerary.fromJson(Map<String, dynamic>.from(e)))
-        .toList(growable: false),
-  );
-}
-
-VroomResponse? _buildStoredVroom(SavedPlanEntry e) {
-  try {
-    final bundle = e.parseRoutesBundle;
-    final raw = bundle['vroom'];
-    if (raw is Map<String, dynamic>) {
-      return VroomResponse.fromJson(raw);
-    }
-    if (raw is Map) {
-      return VroomResponse.fromJson(Map<String, dynamic>.from(raw));
-    }
-    return null;
-  } catch (_) {
-    return null;
-  }
-}
-
-TravelPlan _resolvePlan(SavedPlanEntry e, PlanQueryState queryState) {
-  final live = queryState.selectedPlan;
-  if (live != null && live.id == e.id.toString()) return live;
-  return _buildStoredPlan(e);
-}
-
-VroomResponse? _resolveVroom(SavedPlanEntry e, PlanQueryState queryState) {
-  final livePlan = queryState.selectedPlan;
-  if (livePlan != null && livePlan.id == e.id.toString()) {
-    return queryState.vroomResponse;
-  }
-  return _buildStoredVroom(e);
-}
-
-PlanEditorMeta? _savedPlanEditorMeta(SavedPlanEntry entry) {
-  final meta = entry.parseEditorMeta;
-  if (meta == null) return null;
-  return meta.copyWith(isDirty: false);
-}
 
 class ProfilePage extends ConsumerWidget {
   const ProfilePage({super.key});
@@ -412,24 +343,8 @@ class _PlanCard extends ConsumerWidget {
 
   final SavedPlanEntry entry;
 
-  void _openPlan(BuildContext context, WidgetRef ref) {
-    final queryState = ref.read(planQueryProvider);
-    final plan = _resolvePlan(entry, queryState);
-    final vroom = _resolveVroom(entry, queryState);
-    unawaited(
-      ref.read(planQueryProvider.notifier).loadPlan(
-            plan,
-            vroomResponse: vroom,
-            editorMeta: _savedPlanEditorMeta(entry),
-            handle: PlanHandle(
-              draftId: 'saved:${entry.id}',
-              origin: PlanOrigin.saved,
-              sourcePlanId: '${entry.id}',
-              savedPlanId: entry.id,
-            ),
-          ),
-    );
-    ref.read(bottomNavIndexProvider.notifier).state = 0;
+  Future<void> _openPlan(BuildContext context, WidgetRef ref) async {
+    await openSavedPlanEditor(ref, entry);
   }
 
   Future<void> _sharePlan(BuildContext context, WidgetRef ref) async {
@@ -494,7 +409,13 @@ class _PlanCard extends ConsumerWidget {
         color: Colors.transparent,
         child: InkWell(
           borderRadius: BorderRadius.circular(24),
-          onTap: () => _openPlan(context, ref),
+          onTap: () {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => UserPlanDetailPage(entry: entry),
+              ),
+            );
+          },
           child: Ink(
             padding: const EdgeInsets.fromLTRB(16, 16, 8, 16),
             decoration: BoxDecoration(

@@ -213,6 +213,8 @@ class PlanRepository {
               'lon': l.longitude,
               'isDeleted': l.isDeleted,
               'order': l.order,
+              if (l.images.isNotEmpty)
+                'images': l.images.map((image) => image.toJson()).toList(),
             },
           )
           .toList(),
@@ -220,6 +222,18 @@ class PlanRepository {
     final routesJson = jsonEncode({
       if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
       if (editorMeta != null) 'editorMeta': editorMeta.toJson(),
+      if (planForStorage.routes.isNotEmpty)
+        'routes': planForStorage.routes.map((route) => route.toJson()).toList(),
+      if (planForStorage.galleryImages.isNotEmpty)
+        'galleryImages': planForStorage.galleryImages
+            .map((image) => image.toJson())
+            .toList(),
+      if (planForStorage.locationImages.isNotEmpty)
+        'locationImages': {
+          for (final entry in planForStorage.locationImages.entries)
+            if (entry.value.isNotEmpty)
+              entry.key: entry.value.map((image) => image.toJson()).toList(),
+        },
     });
     final dailyItinerariesJson = jsonEncode(
       planForStorage.dailyItineraries.map((d) => d.toJson()).toList(),
@@ -357,6 +371,7 @@ class PlanRepository {
         locationsJson: u.locationsJson,
         routesJson: u.routesJson,
         dailyItinerariesJson: u.dailyItinerariesJson,
+        coverImagePath: u.coverImagePath,
         pbRecordId: u.pbRecordId,
         visibility: u.visibility,
         shareToken: u.shareToken,
@@ -369,6 +384,16 @@ class PlanRepository {
 
   Future<void> deleteUserPlan(int id) async {
     await isar.writeTxn(() => isar.userPlans.delete(id));
+  }
+
+  Future<void> saveCoverImagePath(int id, String? path) async {
+    final plan = await isar.userPlans.get(id);
+    if (plan == null) return;
+    await isar.writeTxn(() async {
+      plan.coverImagePath = path?.trim().isEmpty == true ? null : path?.trim();
+      plan.updatedAt = DateTime.now();
+      await isar.userPlans.put(plan);
+    });
   }
 
   // ── UserPlan → TravelPlan（公开） ────────────────────────
@@ -718,6 +743,8 @@ class PlanRepository {
               'name': l.name,
               'latitude': l.latitude,
               'longitude': l.longitude,
+              if (l.images.isNotEmpty)
+                'images': l.images.map((image) => image.toJson()).toList(),
               'isDeleted': l.isDeleted,
               'order': l.order,
             },
@@ -726,6 +753,12 @@ class PlanRepository {
       'dailyItineraries': plan.dailyItineraries.map((d) => d.toJson()).toList(),
       'overviewGeometry': plan.overviewGeometry,
       'routes': plan.routes.map((r) => r.toJson()).toList(),
+      'galleryImages':
+          plan.galleryImages.map((image) => image.toJson()).toList(),
+      'locationImages': {
+        for (final entry in plan.locationImages.entries)
+          entry.key: entry.value.map((image) => image.toJson()).toList(),
+      },
     };
   }
 

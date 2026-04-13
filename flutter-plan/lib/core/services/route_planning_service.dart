@@ -570,8 +570,10 @@ class RoutePlanningService {
   late final Dio _dio = Dio(
     BaseOptions(
       baseUrl: _baseUrl,
-      connectTimeout: const Duration(seconds: 15),
-      receiveTimeout: const Duration(seconds: 30),
+      connectTimeout:
+          const Duration(milliseconds: AppEnv.routeApiConnectTimeoutMs),
+      receiveTimeout:
+          const Duration(milliseconds: AppEnv.routeApiReceiveTimeoutMs),
       headers: {'Content-Type': 'application/json'},
     ),
   );
@@ -590,7 +592,8 @@ class RoutePlanningService {
       if (places.isNotEmpty) 'places': places,
       if (days != null) 'days': days,
     };
-    debugPrint('[RoutePlanningService] planFromText body: $body');
+    final endpoint = _requestEndpoint('/api/plan/generate');
+    debugPrint('[RoutePlanningService] planFromText endpoint=$endpoint body: $body');
     try {
       final response = await _dio.post(
         '/api/plan/generate',
@@ -604,8 +607,8 @@ class RoutePlanningService {
       }
       return _parsePlanGenerateResponse(response.data);
     } on DioException catch (e) {
-      final message = _mapDioError(e);
-      debugPrint('[RoutePlanningService] 请求失败: $message, raw=$e');
+      final message = _mapDioError(e, endpoint: endpoint);
+      debugPrint('[RoutePlanningService] 请求失败 endpoint=$endpoint message=$message raw=$e');
       return RoutePlanningResult(
         errorMessage: message,
         rawCode: e.response?.statusCode,
@@ -695,8 +698,19 @@ class RoutePlanningService {
       }
       return _parsePlanGenerateResponse(response.data).vroomResponse;
     } on DioException catch (e) {
-      debugPrint('[RoutePlanningService] 请求失败: $e');
+      final endpoint = _requestEndpoint('/api/plan/generate');
+      debugPrint(
+        '[RoutePlanningService] 请求失败 endpoint=$endpoint message=${_mapDioError(e, endpoint: endpoint)} raw=$e',
+      );
       return null;
+    }
+  }
+
+  String _requestEndpoint(String path) {
+    try {
+      return Uri.parse(_baseUrl).resolve(path).toString();
+    } catch (_) {
+      return '$_baseUrl$path';
     }
   }
 
@@ -831,18 +845,27 @@ class RoutePlanningService {
     return '服务繁忙，请稍后再试';
   }
 
-  String _mapDioError(DioException e) {
-    if (e.type == DioExceptionType.connectionTimeout ||
-        e.type == DioExceptionType.sendTimeout ||
-        e.type == DioExceptionType.receiveTimeout ||
+  String _mapDioError(
+    DioException e, {
+    String? endpoint,
+  }) {
+    final target = endpoint == null || endpoint.isEmpty ? '路线服务' : endpoint;
+    if (e.type == DioExceptionType.connectionTimeout) {
+      return '无法连接路线服务，请检查服务地址或局域网连接';
+    }
+    if (e.type == DioExceptionType.receiveTimeout) {
+      return '路线服务响应超时，请稍后重试';
+    }
+    if (e.type == DioExceptionType.sendTimeout ||
         e.type == DioExceptionType.connectionError) {
-      return '网络连接失败，请稍后重试';
+      return '无法连接路线服务，请检查服务地址或局域网连接';
     }
     if (e.type == DioExceptionType.badResponse) {
       final status = e.response?.statusCode ?? 0;
       if (status >= 500 || status == 429) return '服务繁忙，请稍后再试';
       return '请求失败，请稍后重试';
     }
-    return '网络连接失败，请稍后重试';
+    debugPrint('[RoutePlanningService] 未分类网络错误 target=$target type=${e.type}');
+    return '无法连接路线服务，请检查服务地址或局域网连接';
   }
 }

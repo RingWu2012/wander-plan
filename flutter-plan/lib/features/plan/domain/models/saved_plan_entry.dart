@@ -15,6 +15,7 @@ class SavedPlanEntry {
     this.locationsJson = '[]',
     this.routesJson = '{}',
     this.dailyItinerariesJson = '[]',
+    this.coverImagePath,
     this.pbRecordId,
     this.visibility = 'private',
     this.shareToken,
@@ -34,6 +35,7 @@ class SavedPlanEntry {
   final String locationsJson;
   final String routesJson;
   final String dailyItinerariesJson;
+  final String? coverImagePath;
 
   // ── PocketBase 同步 & 可见性 ──────────────────────────────
 

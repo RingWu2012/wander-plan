@@ -192,11 +192,34 @@ class PlanRepository {
         'title': planForStorage.title,
         'travel_mode': planForStorage.travelMode,
         'locations_json': jsonEncode(
-          planForStorage.locations.map((l) => l.toJson()).toList(),
+          planForStorage.locations
+              .map(
+                (location) => {
+                  ...location.toJson(),
+                  if (location.images.isNotEmpty)
+                    'images':
+                        location.images.map((image) => image.toJson()).toList(),
+                },
+              )
+              .toList(),
         ),
         'routes_json': jsonEncode({
           if (vroomResponse != null) 'vroom': vroomResponse.toJson(),
           if (editorMeta != null) 'editorMeta': editorMeta.toJson(),
+          if (planForStorage.routes.isNotEmpty)
+            'routes':
+                planForStorage.routes.map((route) => route.toJson()).toList(),
+          if (planForStorage.galleryImages.isNotEmpty)
+            'galleryImages': planForStorage.galleryImages
+                .map((image) => image.toJson())
+                .toList(),
+          if (planForStorage.locationImages.isNotEmpty)
+            'locationImages': {
+              for (final entry in planForStorage.locationImages.entries)
+                if (entry.value.isNotEmpty)
+                  entry.key:
+                      entry.value.map((image) => image.toJson()).toList(),
+            },
         }),
         'daily_itineraries_json': jsonEncode(
           planForStorage.dailyItineraries.map((d) => d.toJson()).toList(),
@@ -226,6 +249,8 @@ class PlanRepository {
   Future<List<SavedPlanEntry>> getAllPlans() async => [];
 
   Future<void> deleteUserPlan(int id) async {}
+
+  Future<void> saveCoverImagePath(int id, String? path) async {}
 
   // ── 分享（Web） ──────────────────────────────────────────────
 

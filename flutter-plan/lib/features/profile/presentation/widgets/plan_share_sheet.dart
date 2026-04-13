@@ -4,21 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/services/map_snapshot_service.dart';
-import '../../../../core/services/pocketbase_service.dart';
 import '../../../../core/services/share_service.dart';
 import '../../../../core/widgets/share_poster_widget.dart';
 import '../../../home/data/repositories/plan_repository.dart';
 import '../../../home/presentation/providers/plan_query_provider.dart';
 import '../../../plan/domain/models/saved_plan_entry.dart';
 import '../../../plan/domain/models/travel_plan.dart';
+import '../utils/saved_plan_utils.dart';
 
 // ─────────────────────────────────────────────────────────────
 // PlanShareSheet
 //
-// 分享底部弹出面板，包含三种操作：
+// 分享底部弹出面板，仅保留两种操作：
 //   1. 邀请朋友（shared）  → 生成邀请链接，系统分享面板发送
-//   2. 发布到广场（public）→ 二次确认 → 渲染海报图 → 系统分享
-//   3. 取消公开 / 管理分享 → 改为 private 或管理成员
+//   2. 分享海报           → 本地渲染路线海报后系统分享
 // ─────────────────────────────────────────────────────────────
 
 class PlanShareSheet extends ConsumerStatefulWidget {
@@ -62,88 +61,7 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
   /// 优先使用运行时完整计划（含 dailyItineraries），回退到 Isar 最小版本。
   /// 用于海报渲染、PocketBase 同步等需要完整数据的场景。
   TravelPlan get _plan {
-    final live = ref.read(planQueryProvider).selectedPlan;
-    if (live != null && live.id == entry.id.toString()) return live;
-
-    // 回退：从 Isar 持久化数据重建（含 dailyItineraries）
-    final locs = entry.parseLocations;
-    final dailyRaw = entry.parseDailyItineraries;
-    final bundle = entry.parseRoutesBundle;
-    final vroom = bundle['vroom'] is Map<String, dynamic>
-        ? bundle['vroom'] as Map<String, dynamic>
-        : bundle['vroom'] is Map
-            ? Map<String, dynamic>.from(bundle['vroom'] as Map)
-            : null;
-    final orderedPlaceIds = _readStringList(vroom?['order']);
-    final overviewGeometry = _readTrimmedString(vroom?['overviewGeometry']);
-    return TravelPlan(
-      id: entry.id.toString(),
-      title: entry.title,
-      userId: 'local',
-      routeType: vroom?['routeType'] as String?,
-      orderedPlaceIds: orderedPlaceIds,
-      overviewGeometry: overviewGeometry,
-      locations: locs.asMap().entries.map((e) {
-        final m = e.value;
-        return TravelLocation(
-          id: '${m['id'] ?? 'loc_${e.key + 1}'}',
-          name: m['name'] as String? ?? '',
-          latitude: (m['lat'] as num?)?.toDouble() ??
-              (m['latitude'] as num?)?.toDouble() ??
-              0.0,
-          longitude: (m['lon'] as num?)?.toDouble() ??
-              (m['longitude'] as num?)?.toDouble() ??
-              0.0,
-          isDeleted: m['isDeleted'] == true,
-          order: (m['order'] as num?)?.toInt(),
-        );
-      }).toList(),
-      routes: [],
-      dailyItineraries: dailyRaw
-          .map((e) => DailyItinerary.fromJson(Map<String, dynamic>.from(e)))
-          .toList(growable: false),
-    );
-  }
-
-  List<String> _readStringList(Object? raw) {
-    if (raw is! List) return const [];
-    return raw
-        .map((value) => '$value'.trim())
-        .where((value) => value.isNotEmpty)
-        .toList(growable: false);
-  }
-
-  String? _readTrimmedString(Object? raw) {
-    if (raw is! String) return null;
-    final value = raw.trim();
-    return value.isEmpty ? null : value;
-  }
-
-  Future<_PreparedPoster?> _preparePosterForShare() async {
-    final repo = ref.read(planRepositoryProvider);
-
-    await repo.updateVisibility(entry.id, 'public');
-
-    final allPlans = await repo.getAllPlans();
-    final updated = allPlans.where((e) => e.id == entry.id).firstOrNull;
-    final recordId = updated?.pbRecordId ?? entry.pbRecordId;
-    if (recordId == null) {
-      _showError('发布失败，请稍后重试');
-      return null;
-    }
-
-    final qrData = PocketBaseService.instance.buildPublicLink(recordId);
-    final posterBytes = await _renderPoster(qrData: qrData);
-    if (posterBytes == null) {
-      _showError('海报生成失败，请稍后重试');
-      return null;
-    }
-
-    await PocketBaseService.instance.uploadCoverImage(recordId, posterBytes);
-    widget.onVisibilityChanged?.call();
-    return _PreparedPoster(
-      bytes: posterBytes,
-    );
+    return resolveSavedPlan(entry, ref.read(planQueryProvider));
   }
 
   // ── 邀请朋友 ────────────────────────────────────────────────
@@ -184,78 +102,19 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
     }
   }
 
-  // ── 发布到广场 ──────────────────────────────────────────────
-
-  Future<void> _handlePublish() async {
-    // 二次确认
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('发布到广场'),
-        content: const Text(
-          '公开后，任何人都能看到这份计划的路线和行程摘要。\n\n'
-          '你的出行日期等敏感信息不会对外展示。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确认发布'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
-
+  Future<void> _handleSharePoster() async {
     setState(() => _loading = true);
     try {
-      final prepared = await _preparePosterForShare();
-      if (prepared == null) return;
-
-      await ref.read(shareServiceProvider).sharePosterBytes(
-            prepared.bytes,
-            _plan.title,
-          );
-
-      if (mounted) Navigator.pop(context);
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _handleSavePoster() async {
-    setState(() => _loading = true);
-    try {
-      final prepared = await _preparePosterForShare();
-      if (prepared == null) return;
-
-      final saved =
-          await ref.read(shareServiceProvider).savePosterBytesToGallery(
-                prepared.bytes,
-                _plan.title,
-              );
-      if (!saved) {
-        _showError('保存到相册失败，请稍后重试');
+      final posterBytes = await _renderPoster();
+      if (posterBytes == null) {
+        _showError('海报生成失败，请稍后重试');
         return;
       }
-      _showSuccess('已保存到相册');
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
 
-  // ── 取消公开 ────────────────────────────────────────────────
-
-  Future<void> _handleRevoke() async {
-    setState(() => _loading = true);
-    try {
-      await ref
-          .read(planRepositoryProvider)
-          .updateVisibility(entry.id, 'private');
-      widget.onVisibilityChanged?.call();
+      await ref.read(shareServiceProvider).sharePosterBytes(
+            posterBytes,
+            _plan.title,
+          );
       if (mounted) Navigator.pop(context);
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -264,7 +123,7 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
 
   // ── 海报渲染（Overlay + RepaintBoundary）──────────────────
 
-  Future<Uint8List?> _renderPoster({required String qrData}) async {
+  Future<Uint8List?> _renderPoster() async {
     final key = GlobalKey();
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return null;
@@ -286,7 +145,6 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
           child: SharePosterWidget(
             plan: plan,
             mapImageBytes: mapImageBytes,
-            qrData: qrData,
           ),
         ),
       ),
@@ -305,17 +163,11 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  void _showSuccess(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
   // ── UI ────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final vis = entry.visibility;
     final mediaQuery = MediaQuery.of(context);
 
     return SafeArea(
@@ -357,8 +209,6 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
-              const SizedBox(height: 20),
-              _VisibilityBadge(visibility: vis),
               const SizedBox(height: 16),
               if (_loading)
                 const Center(
@@ -368,49 +218,19 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
                   ),
                 )
               else ...[
-                if (vis != 'public')
-                  _ActionTile(
-                    icon: Icons.group_add_outlined,
-                    title: vis == 'shared' ? '重新邀请朋友' : '邀请朋友查看',
-                    subtitle: '生成邀请链接，收到链接的人登录后可查看完整计划',
-                    onTap: _handleInvite,
-                  ),
-                const SizedBox(height: 8),
-                if (vis != 'public')
-                  _ActionTile(
-                    icon: Icons.public,
-                    title: '分享海报',
-                    subtitle: '生成路线海报，分享到微信、朋友圈、小红书',
-                    onTap: _handlePublish,
-                    isHighlight: true,
-                  )
-                else
-                  _ActionTile(
-                    icon: Icons.public_off_outlined,
-                    title: '取消公开',
-                    subtitle: '改为私密，公开链接立即失效。已邀请的朋友不受影响',
-                    onTap: _handleRevoke,
-                    isDanger: true,
-                  ),
+                _ActionTile(
+                  icon: Icons.group_add_outlined,
+                  title: entry.visibility == 'shared' ? '重新邀请朋友' : '邀请朋友查看',
+                  subtitle: '生成邀请链接，收到链接的人登录后可查看完整计划',
+                  onTap: _handleInvite,
+                ),
                 const SizedBox(height: 8),
                 _ActionTile(
-                  icon: Icons.photo_library_outlined,
-                  title: '保存海报到相册',
-                  subtitle: '生成路线海报并保存到系统相册',
-                  onTap: _handleSavePoster,
+                  icon: Icons.ios_share_outlined,
+                  title: '分享海报',
+                  subtitle: '生成路线海报，分享到微信、朋友圈、小红书',
+                  onTap: _handleSharePoster,
                 ),
-                if (entry.sharedWithIds.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  _ActionTile(
-                    icon: Icons.manage_accounts_outlined,
-                    title: '管理分享成员（${entry.sharedWithIds.length} 人）',
-                    subtitle: '查看或移除已邀请的朋友',
-                    onTap: () {
-                      Navigator.pop(context);
-                      // TODO: 跳转成员管理页（后续实现）
-                    },
-                  ),
-                ],
               ],
             ],
           ),
@@ -420,47 +240,9 @@ class _PlanShareSheetState extends ConsumerState<PlanShareSheet> {
   }
 }
 
-class _PreparedPoster {
-  const _PreparedPoster({
-    required this.bytes,
-  });
-
-  final Uint8List bytes;
-}
-
 // ─────────────────────────────────────────────────────────────
 // 内部小组件
 // ─────────────────────────────────────────────────────────────
-
-class _VisibilityBadge extends StatelessWidget {
-  const _VisibilityBadge({required this.visibility});
-  final String visibility;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final (icon, label, color) = switch (visibility) {
-      'public' => (Icons.public, '已公开', Colors.green),
-      'shared' => (Icons.group, '已邀请分享', theme.colorScheme.primary),
-      _ => (Icons.lock_outline, '仅自己可见', theme.colorScheme.outline),
-    };
-
-    return Row(
-      children: [
-        Icon(icon, size: 14, color: color),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            color: color,
-            fontWeight: FontWeight.w500,
-          ),
-        ),
-      ],
-    );
-  }
-}
 
 class _ActionTile extends StatelessWidget {
   const _ActionTile({
@@ -468,25 +250,17 @@ class _ActionTile extends StatelessWidget {
     required this.title,
     required this.subtitle,
     required this.onTap,
-    this.isHighlight = false,
-    this.isDanger = false,
   });
 
   final IconData icon;
   final String title;
   final String subtitle;
   final VoidCallback onTap;
-  final bool isHighlight;
-  final bool isDanger;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final color = isDanger
-        ? theme.colorScheme.error
-        : isHighlight
-            ? theme.colorScheme.primary
-            : theme.colorScheme.onSurface;
+    final color = theme.colorScheme.onSurface;
 
     return Material(
       color: Colors.transparent,
@@ -499,11 +273,7 @@ class _ActionTile extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             border: Border.all(
-              color: isDanger
-                  ? theme.colorScheme.error.withValues(alpha: 0.3)
-                  : isHighlight
-                      ? theme.colorScheme.primary.withValues(alpha: 0.3)
-                      : theme.colorScheme.outlineVariant,
+              color: theme.colorScheme.outlineVariant,
             ),
           ),
           child: Row(

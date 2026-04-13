@@ -18,6 +18,13 @@ class NetworkDiagnosticsService {
     debugPrint(
       '[NetworkDiagnostics] POCKETBASE_BASE_URL=${AppEnv.pocketBaseUrl}',
     );
+    debugPrint(
+      '[NetworkDiagnostics] timeouts pb_init=${AppEnv.pocketBaseInitTimeoutMs}ms '
+      'route_connect=${AppEnv.routeApiConnectTimeoutMs}ms '
+      'route_receive=${AppEnv.routeApiReceiveTimeoutMs}ms '
+      'geo_connect=${AppEnv.geoApiConnectTimeoutMs}ms '
+      'geo_receive=${AppEnv.geoApiReceiveTimeoutMs}ms',
+    );
   }
 
   void probeInBackground() {
