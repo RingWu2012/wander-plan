@@ -2,9 +2,9 @@
 ///
 /// 示例：
 /// flutter run \
-///   --dart-define=API_BASE_URL=http://192.168.0.101:8083 \
-///   --dart-define=POCKETBASE_BASE_URL=http://192.168.0.101:8090 \
-///   --dart-define=GEO_BASE_URL=http://192.168.0.101:8083 \
+///   --dart-define=API_BASE_URL=http://127.0.0.1:8083 \
+///   --dart-define=POCKETBASE_BASE_URL=http://127.0.0.1:8090 \
+///   --dart-define=GEO_BASE_URL=http://127.0.0.1:8083 \
 ///   --dart-define=POCKETBASE_INIT_TIMEOUT_MS=2500 \
 ///   --dart-define=ROUTE_API_CONNECT_TIMEOUT_MS=5000 \
 ///   --dart-define=ROUTE_API_RECEIVE_TIMEOUT_MS=12000 \
@@ -15,17 +15,17 @@ class AppEnv {
 
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://192.168.0.101:8083',
+    defaultValue: 'http://127.0.0.1:8083',
   );
 
   static const String pocketBaseUrl = String.fromEnvironment(
     'POCKETBASE_BASE_URL',
-    defaultValue: 'http://192.168.0.101:8090',
+    defaultValue: 'http://127.0.0.1:8090',
   );
 
   static const String geoSearchBaseUrl = String.fromEnvironment(
     'GEO_BASE_URL',
-    defaultValue: 'http://192.168.0.101:8083',
+    defaultValue: apiBaseUrl,
   );
 
   static const int pocketBaseInitTimeoutMs = int.fromEnvironment(

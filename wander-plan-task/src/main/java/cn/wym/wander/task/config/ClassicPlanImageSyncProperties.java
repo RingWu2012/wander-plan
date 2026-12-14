@@ -26,7 +26,7 @@ public class ClassicPlanImageSyncProperties {
     private String publicBaseUrl = "http://localhost/img";
 
     /** Absolute filesystem root where nginx serves images. */
-    private String downloadRootDir = "/Users/ringwu/dockers/nginx/img";
+    private String downloadRootDir = "./data/images";
 
     /** Relative directory under the nginx image root. */
     private String relativeDir = "classic-plan";

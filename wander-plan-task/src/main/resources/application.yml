@@ -44,8 +44,8 @@ wander:
       provider: ${CLASSIC_PLAN_IMAGE_PROVIDER:google}
       google-api-key: ${GOOGLE_PLACES_API_KEY:}
       google-places-base-url: ${GOOGLE_PLACES_BASE_URL:https://places.googleapis.com}
-      public-base-url: ${CLASSIC_PLAN_IMAGE_PUBLIC_BASE_URL:http://192.168.0.101:8081/img}
-      download-root-dir: ${CLASSIC_PLAN_IMAGE_DOWNLOAD_ROOT_DIR:/Users/ringwu/dockers/nginx/img}
+      public-base-url: ${CLASSIC_PLAN_IMAGE_PUBLIC_BASE_URL:http://localhost:8081/img}
+      download-root-dir: ${CLASSIC_PLAN_IMAGE_DOWNLOAD_ROOT_DIR:./data/images}
       relative-dir: ${CLASSIC_PLAN_IMAGE_RELATIVE_DIR:classic-plan}
       max-plans-per-run: ${CLASSIC_PLAN_IMAGE_MAX_PLANS_PER_RUN:10}
       max-candidate-locations-per-plan: ${CLASSIC_PLAN_IMAGE_MAX_CANDIDATE_LOCATIONS_PER_PLAN:0}

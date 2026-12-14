@@ -44,7 +44,7 @@
 
 ### 第1步：安装依赖
 ```bash
-cd /Users/ringwu/app-projects/wander-plan/flutter-plan
+cd flutter-plan
 flutter pub get
 ```
 

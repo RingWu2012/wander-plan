@@ -27,7 +27,7 @@ This is a monorepo with three applications plus shared docs:
   - `share_service.dart` / `deep_link_service.dart` → share posters (QR via `qr_flutter`) and `app_links` deep links
   - Local notifications for daily trip reminders.
 - **Navigation**: Bottom tabs via `MainScaffold` + `IndexedStack`. Real navigation is mostly `Navigator.push(MaterialPageRoute(...))`. `lib/core/router/app_router.dart` is a stub (not wired to `MaterialApp`).
-- **Environment**: `lib/core/config/app_env.dart` — all endpoints overridable via `--dart-define`. Defaults: `API_BASE_URL` / `GEO_BASE_URL` = `http://192.168.0.101:8083`, `POCKETBASE_BASE_URL` = `http://192.168.0.101:8090`.
+- **Environment**: `lib/core/config/app_env.dart` — all endpoints overridable via `--dart-define`. The defaults are `http://127.0.0.1:8083` for the API and `http://127.0.0.1:8090` for PocketBase. `GEO_BASE_URL` defaults to `API_BASE_URL`.
 - **Run**: `flutter pub get && flutter run` (see `QUICK_START.md`, `USAGE_GUIDE.md`).
 - **Hotspots (LOC, approx., excluding `*.g.dart` / `*.freezed.dart`)**:
   - `plan_query_provider.dart` ~1441 — plan phase, chips, editor, save, workspace, analytics

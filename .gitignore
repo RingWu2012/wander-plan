@@ -7,3 +7,11 @@
 **/application-local.properties
 **/.venv/
 **/.claude/worktrees/
+/wander-plan-task/data/
+*.p12
+*.pfx
+*.mobileprovision
+*.provisionprofile
+*.jks
+*.keystore
+**/key.properties

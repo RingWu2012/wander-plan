@@ -1,5 +1,7 @@
 # Flutter MapLibre 地图应用
 
+> 这是早期地图集成记录。当前项目的安装步骤、平台说明和应用截图见 [仓库 README](../README.md)。
+
 一个功能完整的Flutter地图应用，使用MapLibre GL实现，包含位置追踪、标记、路线绘制等功能。
 
 ## 功能特性
@@ -85,4 +87,4 @@ MapLibre GL在Web上需要特殊配置，当前版本主要支持移动端。
 
 ## 许可证
 
-MIT License
+项目许可证状态见 [仓库 README](../README.md#许可证)。
