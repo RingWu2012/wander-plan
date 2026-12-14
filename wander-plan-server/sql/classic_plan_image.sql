@@ -32,9 +32,34 @@ CREATE TABLE IF NOT EXISTS t_classic_plan_image_rel (
     sort_order    INT          NOT NULL DEFAULT 0,
     created_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     updated_at    TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
-    CONSTRAINT uk_t_classic_plan_image_rel_plan_type_location
-        UNIQUE (plan_id, relation_type, location_id)
+    CONSTRAINT uk_t_classic_plan_image_rel_plan_type_location_sort
+        UNIQUE (plan_id, relation_type, location_id, sort_order)
 );
+
+ALTER TABLE t_classic_plan_image_rel
+    DROP CONSTRAINT IF EXISTS uk_t_classic_plan_image_rel_plan_type;
+
+ALTER TABLE t_classic_plan_image_rel
+    DROP CONSTRAINT IF EXISTS uk_t_classic_plan_image_rel_plan_type_location;
+
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'uk_t_classic_plan_image_rel_plan_type_location_sort'
+    ) THEN
+        ALTER TABLE t_classic_plan_image_rel
+            ADD CONSTRAINT uk_t_classic_plan_image_rel_plan_type_location_sort
+            UNIQUE (plan_id, relation_type, location_id, sort_order);
+    END IF;
+END $$;
+
+UPDATE t_classic_plan_image_rel
+SET location_id = ''
+WHERE relation_type = 'cover' AND location_id <> '';
+
+UPDATE t_classic_plan_image_rel
+SET sort_order = 0
+WHERE relation_type = 'cover' AND sort_order <> 0;
 
 CREATE TABLE IF NOT EXISTS t_classic_plan_image_sync_state (
     plan_id       VARCHAR(64) PRIMARY KEY REFERENCES t_classic_plan(id) ON DELETE CASCADE,

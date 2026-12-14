@@ -25,6 +25,27 @@ class ClassicPlanRepository {
     return getPage(1, pageSize: pageSize);
   }
 
+  Future<List<ClassicPlan>> searchLocal(
+    String keyword, {
+    int limit = 10,
+  }) async {
+    return const [];
+  }
+
+  Future<List<ClassicPlan>> searchRemote(
+    String keyword, {
+    int page = 1,
+    int pageSize = 10,
+  }) async {
+    debugPrint('[ClassicPlanRepo Web] searching keyword=$keyword page=$page');
+    final result = await apiService.searchClassicPlans(
+      keyword: keyword,
+      page: page,
+      pageSize: pageSize,
+    );
+    return result.items;
+  }
+
   Future<ClassicPlan> getDetail(
     String planId, {
     ClassicPlan? fallback,

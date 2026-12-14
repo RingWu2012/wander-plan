@@ -2,6 +2,7 @@ package cn.wym.wander.plan.service;
 
 import cn.wym.wander.plan.config.PlanProperties;
 import cn.wym.wander.plan.entity.PlaceDecoder;
+import cn.wym.wander.plan.mapper.PlaceDecoderMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
@@ -19,12 +20,13 @@ import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Locale;
+import java.util.Arrays;
 import java.util.Set;
 
 /**
  * 地名编解码 Service。
- * 查询顺序：Redis 缓存 → Photon 地理编码服务。
- * 过滤规则：只保留 Photon 返回的 properties.name（最细粒度地名），不带 city/state/country 等上级行政区划。
+ * 查询顺序：Redis 缓存 → 本地数据库 → Photon 地理编码服务。
  */
 @Slf4j
 @Service
@@ -32,21 +34,25 @@ public class PlaceDecoderService {
 
     private static final String CACHE_PREFIX = "place_decoder:";
     private static final int MAX_NAME_LENGTH = 20;
+    private static final int REMOTE_SUPPLEMENT_MIN = 6;
 
     private final RestTemplate photonTemplate;
     private final RedisTemplate<String, Object> redisTemplate;
     private final ObjectMapper objectMapper;
     private final PlanProperties properties;
+    private final PlaceDecoderMapper placeDecoderMapper;
 
     @Autowired
     public PlaceDecoderService(@Qualifier("photonTemplate") RestTemplate photonTemplate,
                                RedisTemplate<String, Object> redisTemplate,
                                ObjectMapper objectMapper,
-                               PlanProperties properties) {
+                               PlanProperties properties,
+                               PlaceDecoderMapper placeDecoderMapper) {
         this.photonTemplate = photonTemplate;
         this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.properties = properties;
+        this.placeDecoderMapper = placeDecoderMapper;
     }
 
     /**
@@ -92,11 +98,10 @@ public class PlaceDecoderService {
             return objectMapper.convertValue(cached, PlaceDecoder.class);
         }
 
-        // Photon 地理编码
-        List<PlaceDecoder> hits = queryFromPhoton(trimmed, 1);
+        List<PlaceDecoder> hits = searchCandidates(trimmed, 1, true);
         PlaceDecoder result = hits.isEmpty() ? null : hits.get(0);
         if (result == null) {
-            log.debug("Photon returned no result for '{}'", trimmed);
+            log.debug("Local DB and Photon returned no result for '{}'", trimmed);
             return null;
         }
 
@@ -119,7 +124,149 @@ public class PlaceDecoderService {
             return Collections.emptyList();
         }
         int safeLimit = Math.max(1, Math.min(limit, 20));
-        return queryFromPhoton(trimmed, safeLimit);
+        return searchCandidates(trimmed, safeLimit, true);
+    }
+
+    private List<PlaceDecoder> searchCandidates(String keyword, int limit, boolean allowRemoteSupplement) {
+        List<ScoredPlaceDecoder> scored = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+
+        List<PlaceDecoder> local = searchLocal(keyword, limit);
+        appendCandidates(scored, seen, local, keyword, true);
+
+        boolean shouldQueryRemote = allowRemoteSupplement
+                && (local.size() < limit || !hasStrongExactMatch(local, keyword));
+        if (shouldQueryRemote) {
+            int remoteLimit = Math.max(limit, REMOTE_SUPPLEMENT_MIN);
+            List<PlaceDecoder> remote = queryFromPhoton(keyword, remoteLimit);
+            appendCandidates(scored, seen, remote, keyword, false);
+        }
+
+        scored.sort((left, right) -> {
+            int byScore = Integer.compare(right.score, left.score);
+            if (byScore != 0) return byScore;
+            int byAdmin = Integer.compare(adminRank(left.place), adminRank(right.place));
+            if (byAdmin != 0) return byAdmin;
+            return Integer.compare(left.order, right.order);
+        });
+
+        List<PlaceDecoder> merged = new ArrayList<>();
+        for (ScoredPlaceDecoder candidate : scored) {
+            merged.add(candidate.place);
+            if (merged.size() >= limit) {
+                break;
+            }
+        }
+
+        log.debug("[PlaceDecoder] keyword='{}' localHits={} mergedHits={} remoteSupplement={}",
+                keyword, local.size(), merged.size(), shouldQueryRemote);
+        return merged;
+    }
+
+    private List<PlaceDecoder> searchLocal(String keyword, int limit) {
+        List<PlaceDecoder> local = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+
+        List<PlaceDecoder> exact = placeDecoderMapper.findByName(keyword);
+        addUnique(local, seen, exact);
+        if (local.size() < limit) {
+            List<PlaceDecoder> fuzzy = placeDecoderMapper.searchByName(keyword);
+            addUnique(local, seen, fuzzy);
+        }
+
+        if (local.size() <= limit) {
+            return local;
+        }
+        return new ArrayList<>(local.subList(0, limit));
+    }
+
+    private void addUnique(List<PlaceDecoder> sink, Set<String> seen, List<PlaceDecoder> items) {
+        for (PlaceDecoder item : items) {
+            if (item == null) continue;
+            String dedupeKey = dedupeKey(item);
+            if (!seen.add(dedupeKey)) continue;
+            sink.add(item);
+        }
+    }
+
+    private void appendCandidates(List<ScoredPlaceDecoder> sink,
+                                  Set<String> seen,
+                                  List<PlaceDecoder> items,
+                                  String keyword,
+                                  boolean localSource) {
+        int order = sink.size();
+        for (PlaceDecoder item : items) {
+            if (item == null) continue;
+            String dedupeKey = dedupeKey(item);
+            if (!seen.add(dedupeKey)) continue;
+            sink.add(new ScoredPlaceDecoder(item, score(item, keyword, localSource), order++));
+        }
+    }
+
+    private boolean hasStrongExactMatch(List<PlaceDecoder> local, String keyword) {
+        String normalizedKeyword = normalize(keyword);
+        for (PlaceDecoder item : local) {
+            if (normalizedKeyword.equals(normalize(item.getName()))
+                    || normalizedKeyword.equals(normalize(item.getNameZh()))
+                    || normalizedKeyword.equals(normalize(item.getNameEn()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int score(PlaceDecoder item, String keyword, boolean localSource) {
+        int score = localSource ? 220 : 120;
+        score += matchQuality(item, keyword);
+        score += categoryBonus(item);
+        score -= adminRank(item) * 2;
+        return score;
+    }
+
+    private int matchQuality(PlaceDecoder item, String keyword) {
+        String normalizedKeyword = normalize(keyword);
+        int best = 0;
+        for (String candidate : Arrays.asList(item.getName(), item.getNameZh(), item.getNameEn(), item.getPlace())) {
+            if (!StringUtils.hasText(candidate)) continue;
+            String normalizedCandidate = normalize(candidate);
+            if (normalizedCandidate.isEmpty()) continue;
+            if (normalizedCandidate.equals(normalizedKeyword)) {
+                best = Math.max(best, 120);
+            } else if (normalizedCandidate.startsWith(normalizedKeyword)) {
+                best = Math.max(best, 80);
+            } else if (normalizedCandidate.contains(normalizedKeyword)) {
+                best = Math.max(best, 45);
+            }
+        }
+        return best;
+    }
+
+    private int categoryBonus(PlaceDecoder item) {
+        int score = 0;
+        if (StringUtils.hasText(item.getTourism())) score += 25;
+        if (StringUtils.hasText(item.getAmenity())) score += 12;
+        if (StringUtils.hasText(item.getPlace())) score += 8;
+        if (StringUtils.hasText(item.getShop())) score -= 18;
+        if (StringUtils.hasText(item.getHighway())) score -= 12;
+        return score;
+    }
+
+    private int adminRank(PlaceDecoder item) {
+        Integer level = item.getAdminLevel();
+        if (level == null) return 99;
+        return Math.max(level, 0);
+    }
+
+    private String dedupeKey(PlaceDecoder item) {
+        if (item.getOsmId() != null) {
+            return "osm:" + item.getOsmId();
+        }
+        return normalize(item.getName()) + "|" + item.getLat() + "|" + item.getLon();
+    }
+
+    private String normalize(String value) {
+        if (!StringUtils.hasText(value)) return "";
+        return value.toLowerCase(Locale.ROOT).replace(" ", "");
     }
 
     /**
@@ -188,6 +335,18 @@ public class PlaceDecoderService {
         } catch (Exception e) {
             log.error("Photon request failed", e);
             return Collections.emptyList();
+        }
+    }
+
+    private static final class ScoredPlaceDecoder {
+        private final PlaceDecoder place;
+        private final int score;
+        private final int order;
+
+        private ScoredPlaceDecoder(PlaceDecoder place, int score, int order) {
+            this.place = place;
+            this.score = score;
+            this.order = order;
         }
     }
 

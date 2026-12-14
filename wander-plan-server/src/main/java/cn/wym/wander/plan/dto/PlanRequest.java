@@ -17,6 +17,9 @@ public class PlanRequest {
     // Optional: expected travel days (reserved for downstream planners).
     private Integer days;
 
+    // Optional: route mode from frontend, e.g. "loop" / "point_to_point".
+    private String routeType;
+
     @Data
     public static class PlaceInput {
         private String id;

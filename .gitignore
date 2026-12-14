@@ -1,3 +1,9 @@
 .DS_Store
-/wander-plan-server/
-/wander-plan-task/
+.env
+.env.*
+!.env.example
+**/application-local.yml
+**/application-local.yaml
+**/application-local.properties
+**/.venv/
+**/.claude/worktrees/

@@ -1,5 +1,6 @@
 package cn.wym.wander.task;
 
+import cn.wym.wander.task.config.ClassicPlanEnhanceProperties;
 import cn.wym.wander.task.config.ClassicPlanImageSyncProperties;
 import cn.wym.wander.task.config.ClassicPlanSyncProperties;
 import org.springframework.boot.SpringApplication;
@@ -9,7 +10,11 @@ import org.springframework.scheduling.annotation.EnableScheduling;
 
 @SpringBootApplication
 @EnableScheduling
-@EnableConfigurationProperties({ClassicPlanSyncProperties.class, ClassicPlanImageSyncProperties.class})
+@EnableConfigurationProperties({
+        ClassicPlanSyncProperties.class,
+        ClassicPlanImageSyncProperties.class,
+        ClassicPlanEnhanceProperties.class
+})
 public class WanderPlanTaskApplication {
 
     public static void main(String[] args) {

@@ -30,6 +30,18 @@ class HomeMapPlaceMarker {
   final HomeMapCoordinate coordinate;
 }
 
+class _AppleDirectionMarker {
+  const _AppleDirectionMarker({
+    required this.id,
+    required this.coordinate,
+    required this.radians,
+  });
+
+  final String id;
+  final HomeMapCoordinate coordinate;
+  final double radians;
+}
+
 class HomeMapView extends StatefulWidget {
   const HomeMapView({
     super.key,
@@ -106,7 +118,7 @@ class _HomeMapViewState extends State<HomeMapView> {
         _lastViewportSignature = null;
       }
     }
-    if (mapImplementationChanged || placesChanged) {
+    if (mapImplementationChanged || placesChanged || routeChanged) {
       unawaited(_ensureAppleAnnotationIcons());
     }
 
@@ -329,6 +341,7 @@ class _HomeMapViewState extends State<HomeMapView> {
   }
 
   Set<amap.Annotation> _buildAppleAnnotations() {
+    final directionMarkers = _buildAppleDirectionMarkers();
     return {
       for (final marker in widget.places)
         amap.Annotation(
@@ -343,6 +356,18 @@ class _HomeMapViewState extends State<HomeMapView> {
             title: marker.name,
             snippet: '第 ${marker.index} 站',
           ),
+        ),
+      for (final marker in directionMarkers)
+        amap.Annotation(
+          annotationId: amap.AnnotationId(marker.id),
+          position: _toApplePoint(marker.coordinate),
+          anchor: const Offset(0.5, 0.5),
+          icon: _appleAnnotationIcons[marker.id] ??
+              amap.BitmapDescriptor.markerAnnotationWithHue(
+                amap.BitmapDescriptor.hueBlue,
+              ),
+          infoWindow: amap.InfoWindow.noText,
+          zIndex: 0,
         ),
     };
   }
@@ -385,11 +410,14 @@ class _HomeMapViewState extends State<HomeMapView> {
   }
 
   Future<void> _ensureAppleAnnotationIcons() async {
-    final signature = _buildAppleAnnotationSignature(widget.places);
+    final directionMarkers = _buildAppleDirectionMarkers();
+    final signature =
+        _buildAppleAnnotationSignature(widget.places, directionMarkers);
     if (_lastAppleAnnotationSignature == signature) return;
     _lastAppleAnnotationSignature = signature;
 
-    if (!widget.usePlatformNativeMap || widget.places.isEmpty) {
+    if (!widget.usePlatformNativeMap ||
+        (widget.places.isEmpty && directionMarkers.isEmpty)) {
       if (_appleAnnotationIcons.isNotEmpty && mounted) {
         setState(() {
           _appleAnnotationIcons = const {};
@@ -401,8 +429,15 @@ class _HomeMapViewState extends State<HomeMapView> {
     final requestId = ++_appleAnnotationRequestId;
     final icons = <String, amap.BitmapDescriptor>{};
     for (final marker in widget.places) {
-      final bytes = await _buildAppleMarkerBytes(marker.index);
+      final bytes = await _buildAppleMarkerBytes(
+        marker,
+        totalCount: widget.places.length,
+      );
       icons['place_${marker.index}'] = amap.BitmapDescriptor.fromBytes(bytes);
+    }
+    for (final marker in directionMarkers) {
+      final bytes = await _buildAppleDirectionArrowBytes(marker.radians);
+      icons[marker.id] = amap.BitmapDescriptor.fromBytes(bytes);
     }
 
     if (!mounted || requestId != _appleAnnotationRequestId) return;
@@ -529,8 +564,20 @@ class _HomeMapViewState extends State<HomeMapView> {
     return '$routeSeed::$markerSeed::$currentSeed::${widget.isFullscreen ? 1 : 0}';
   }
 
-  String _buildAppleAnnotationSignature(List<HomeMapPlaceMarker> places) {
-    return places.map((marker) => '${marker.index}:${marker.name}').join('|');
+  String _buildAppleAnnotationSignature(
+    List<HomeMapPlaceMarker> places,
+    List<_AppleDirectionMarker> directionMarkers,
+  ) {
+    final placeSeed =
+        places.map((marker) => '${marker.index}:${marker.name}').join('|');
+    final directionSeed = directionMarkers
+        .map(
+          (marker) =>
+              '${marker.id}:${marker.coordinate.latitude.toStringAsFixed(5)},'
+              '${marker.coordinate.longitude.toStringAsFixed(5)}:${marker.radians.toStringAsFixed(2)}',
+        )
+        .join('|');
+    return '$placeSeed::$directionSeed';
   }
 
   String _buildRouteSignature(List<HomeMapCoordinate> points) {
@@ -615,16 +662,107 @@ class _HomeMapViewState extends State<HomeMapView> {
         (a.longitude - b.longitude).abs() < 1e-9;
   }
 
-  Future<Uint8List> _buildAppleMarkerBytes(int index) async {
+  List<_AppleDirectionMarker> _buildAppleDirectionMarkers() {
+    final points = widget.routePoints;
+    if (points.length < 3) return const [];
+
+    final segmentLengths = <double>[];
+    var totalLength = 0.0;
+    for (var i = 0; i < points.length - 1; i++) {
+      final start = points[i];
+      final end = points[i + 1];
+      final length = _segmentLength(start, end);
+      segmentLengths.add(length);
+      totalLength += length;
+    }
+    if (totalLength <= 0) return const [];
+
+    final arrowCount = totalLength > 0.6
+        ? 3
+        : totalLength > 0.25
+            ? 2
+            : 1;
+    final markers = <_AppleDirectionMarker>[];
+    for (var i = 0; i < arrowCount; i++) {
+      final fraction = (i + 1) / (arrowCount + 1);
+      final target = totalLength * fraction;
+      var consumed = 0.0;
+      for (var j = 0; j < segmentLengths.length; j++) {
+        final segment = segmentLengths[j];
+        if (segment <= 0) {
+          consumed += segment;
+          continue;
+        }
+        if (consumed + segment < target) {
+          consumed += segment;
+          continue;
+        }
+
+        final start = points[j];
+        final end = points[j + 1];
+        final localT = ((target - consumed) / segment).clamp(0.15, 0.85);
+        final coordinate = HomeMapCoordinate(
+          latitude: start.latitude + (end.latitude - start.latitude) * localT,
+          longitude:
+              start.longitude + (end.longitude - start.longitude) * localT,
+        );
+        markers.add(
+          _AppleDirectionMarker(
+            id: 'direction_$i',
+            coordinate: coordinate,
+            radians: _segmentAngle(start, end),
+          ),
+        );
+        break;
+      }
+    }
+    return markers;
+  }
+
+  double _segmentLength(HomeMapCoordinate start, HomeMapCoordinate end) {
+    final dx = end.longitude - start.longitude;
+    final dy = end.latitude - start.latitude;
+    return math.sqrt(dx * dx + dy * dy);
+  }
+
+  double _segmentAngle(HomeMapCoordinate start, HomeMapCoordinate end) {
+    final dx = end.longitude - start.longitude;
+    final dy = -(end.latitude - start.latitude);
+    return math.atan2(dy, dx);
+  }
+
+  Future<Uint8List> _buildAppleMarkerBytes(
+    HomeMapPlaceMarker marker, {
+    required int totalCount,
+  }) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
-    final label = '第$index站';
-    final textPainter = TextPainter(
+    final namePainter = TextPainter(
       text: TextSpan(
-        text: label,
+        text: marker.name,
+        style: const TextStyle(
+          color: Color(0xFF15324E),
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.1,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+      ellipsis: '…',
+    )..layout(maxWidth: 176);
+
+    final badgeLabel = marker.index == 1
+        ? '起'
+        : marker.index == totalCount
+            ? '终'
+            : '${marker.index}';
+    final badgePainter = TextPainter(
+      text: TextSpan(
+        text: badgeLabel,
         style: const TextStyle(
           color: Colors.white,
-          fontSize: 18,
+          fontSize: 19,
           fontWeight: FontWeight.w800,
           letterSpacing: 0.2,
         ),
@@ -633,51 +771,140 @@ class _HomeMapViewState extends State<HomeMapView> {
       maxLines: 1,
     )..layout();
 
-    const horizontalPadding = 16.0;
-    const bubbleHeight = 34.0;
-    const tailHeight = 10.0;
-    const tailHalfWidth = 8.0;
-    final bubbleWidth =
-        math.max(62.0, textPainter.width + horizontalPadding * 2);
-    const totalHeight = bubbleHeight + tailHeight;
-    final bubbleRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, bubbleWidth, bubbleHeight),
-      const Radius.circular(17),
-    );
-    final path = Path()..addRRect(bubbleRect);
-    path.moveTo(bubbleWidth / 2 - tailHalfWidth, bubbleHeight - 1);
-    path.lineTo(bubbleWidth / 2, totalHeight);
-    path.lineTo(bubbleWidth / 2 + tailHalfWidth, bubbleHeight - 1);
-    path.close();
+    const labelHorizontalPadding = 18.0;
+    const labelHeight = 42.0;
+    const badgeDiameter = 40.0;
+    const tailSize = 14.0;
+    const gap = 6.0;
+    final labelWidth =
+        math.max(86.0, math.min(212.0, namePainter.width + labelHorizontalPadding * 2));
+    final totalWidth = math.max(labelWidth, badgeDiameter + 10);
+    const totalHeight = labelHeight + gap + badgeDiameter + tailSize;
+    final labelLeft = (totalWidth - labelWidth) / 2;
+    final badgeLeft = (totalWidth - badgeDiameter) / 2;
+    const badgeTop = labelHeight + gap;
 
     final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.18)
-      ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 8);
-    final fillPaint = Paint()
-      ..shader = const LinearGradient(
-        colors: [Color(0xFF63B7FF), Color(0xFF2E7CF6)],
+      ..color = Colors.black.withValues(alpha: 0.20)
+      ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 10);
+    final labelFill = Paint()..color = Colors.white.withValues(alpha: 0.98);
+    final labelStroke = Paint()
+      ..color = const Color(0xFFD6E4F1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final badgeFill = Paint()
+      ..shader = LinearGradient(
+        colors: marker.index == 1
+            ? const [Color(0xFF40C88A), Color(0xFF1E9D69)]
+            : marker.index == totalCount
+                ? const [Color(0xFFFFA357), Color(0xFFF06A3F)]
+                : const [Color(0xFF63B7FF), Color(0xFF2E7CF6)],
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
-      ).createShader(Rect.fromLTWH(0, 0, bubbleWidth, bubbleHeight));
-    final strokePaint = Paint()
+      ).createShader(
+        Rect.fromLTWH(badgeLeft, badgeTop, badgeDiameter, badgeDiameter),
+      );
+    final badgeStroke = Paint()
       ..color = Colors.white.withValues(alpha: 0.96)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 2;
+      ..strokeWidth = 2.5;
+    final tailFill = Paint()
+      ..color = marker.index == 1
+          ? const Color(0xFF1E9D69)
+          : marker.index == totalCount
+              ? const Color(0xFFF06A3F)
+              : const Color(0xFF2E7CF6);
 
-    canvas.drawPath(path.shift(const Offset(0, 2)), shadowPaint);
-    canvas.drawPath(path, fillPaint);
-    canvas.drawPath(path, strokePaint);
-    textPainter.paint(
+    final labelRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(labelLeft, 0, labelWidth, labelHeight),
+      const Radius.circular(21),
+    );
+    canvas.drawRRect(labelRect.shift(const Offset(0, 3)), shadowPaint);
+    canvas.drawRRect(labelRect, labelFill);
+    canvas.drawRRect(labelRect, labelStroke);
+    namePainter.paint(
       canvas,
       Offset(
-        (bubbleWidth - textPainter.width) / 2,
-        (bubbleHeight - textPainter.height) / 2 - 1,
+        (totalWidth - namePainter.width) / 2,
+        (labelHeight - namePainter.height) / 2 - 1,
+      ),
+    );
+
+    canvas.drawCircle(
+      Offset(totalWidth / 2, badgeTop + badgeDiameter / 2 + 2),
+      badgeDiameter / 2,
+      shadowPaint,
+    );
+    canvas.drawCircle(
+      Offset(totalWidth / 2, badgeTop + badgeDiameter / 2),
+      badgeDiameter / 2,
+      badgeFill,
+    );
+    canvas.drawCircle(
+      Offset(totalWidth / 2, badgeTop + badgeDiameter / 2),
+      badgeDiameter / 2,
+      badgeStroke,
+    );
+    final tailPath = Path()
+      ..moveTo(totalWidth / 2 - tailSize / 2, badgeTop + badgeDiameter - 2)
+      ..lineTo(totalWidth / 2, totalHeight)
+      ..lineTo(totalWidth / 2 + tailSize / 2, badgeTop + badgeDiameter - 2)
+      ..close();
+    canvas.drawPath(tailPath, tailFill);
+    badgePainter.paint(
+      canvas,
+      Offset(
+        (totalWidth - badgePainter.width) / 2,
+        badgeTop + (badgeDiameter - badgePainter.height) / 2 - 1,
       ),
     );
 
     final image = await recorder
         .endRecording()
-        .toImage(bubbleWidth.ceil(), totalHeight.ceil());
+        .toImage(totalWidth.ceil(), totalHeight.ceil());
+    final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+    return byteData!.buffer.asUint8List();
+  }
+
+  Future<Uint8List> _buildAppleDirectionArrowBytes(double radians) async {
+    const size = 34.0;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    const center = Offset(size / 2, size / 2);
+
+    final shadowPaint = Paint()
+      ..color = Colors.black.withValues(alpha: 0.16)
+      ..maskFilter = const ui.MaskFilter.blur(ui.BlurStyle.normal, 6);
+    final fillPaint = Paint()..color = Colors.white.withValues(alpha: 0.92);
+    final borderPaint = Paint()
+      ..color = const Color(0xFFD7E4F0)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    final arrowPaint = Paint()
+      ..color = const Color(0xFF2E7CF6)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    canvas.drawCircle(center.translate(0, 2), 13, shadowPaint);
+    canvas.drawCircle(center, 13, fillPaint);
+    canvas.drawCircle(center, 13, borderPaint);
+
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(radians);
+    final arrowPath = Path()
+      ..moveTo(-6, 0)
+      ..lineTo(4, 0)
+      ..moveTo(0, -4)
+      ..lineTo(4, 0)
+      ..lineTo(0, 4);
+    canvas.drawPath(arrowPath, arrowPaint);
+    canvas.restore();
+
+    final image =
+        await recorder.endRecording().toImage(size.ceil(), size.ceil());
     final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
     return byteData!.buffer.asUint8List();
   }

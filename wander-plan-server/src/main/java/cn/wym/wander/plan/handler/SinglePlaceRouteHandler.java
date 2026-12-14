@@ -3,14 +3,16 @@ package cn.wym.wander.plan.handler;
 import cn.wym.wander.plan.config.PlanProperties;
 import cn.wym.wander.plan.entity.PlaceDecoder;
 import cn.wym.wander.plan.exception.BusinessException;
+import cn.wym.wander.plan.service.ClassicPlanResolverService;
 import cn.wym.wander.plan.service.PlaceDecoderService;
+import cn.wym.wander.plan.service.RouteService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-import java.security.MessageDigest;
+import java.util.Collections;
 import java.time.Duration;
 
 /**
@@ -21,10 +23,9 @@ import java.time.Duration;
 @Component
 @RequiredArgsConstructor
 public class SinglePlaceRouteHandler extends AbstractPlanHandler {
-
-    private static final String CACHE_PREFIX = "shortest_path:v3:";
-
     private final PlaceDecoderService placeDecoderService;
+    private final ClassicPlanResolverService classicPlanResolverService;
+    private final RouteService routeService;
     private final RedisTemplate<String, Object> redisTemplate;
     private final PlanProperties planProperties;
 
@@ -38,13 +39,21 @@ public class SinglePlaceRouteHandler extends AbstractPlanHandler {
         String placeName = context.getPlaces().get(0);
         PlaceDecoder decoder = placeDecoderService.decode(placeName);
         if (decoder == null) {
+            Object classicPlan = classicPlanResolverService.resolvePlan(
+                    context.getRequest() != null ? context.getRequest().getText() : placeName,
+                    context.getPlaces());
+            if (classicPlan != null) {
+                context.setResponse(classicPlan);
+                context.setTerminated(true);
+                return;
+            }
             // 编解码失败（超长或 DB 未命中），无法用单地名查缓存
             throw new BusinessException(400,
                     "Place '" + placeName + "' could not be resolved. At least two resolvable places are required.");
         }
 
         String stdName = StringUtils.hasText(decoder.getName()) ? decoder.getName() : placeName;
-        String cacheKey = CACHE_PREFIX + md5(stdName);
+        String cacheKey = routeService.buildWholeRouteCacheKey(Collections.singletonList(stdName));
 
         Object cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
@@ -53,22 +62,16 @@ public class SinglePlaceRouteHandler extends AbstractPlanHandler {
             context.setResponse(cached);
             context.setTerminated(true);
         } else {
+            Object classicPlan = classicPlanResolverService.resolvePlan(
+                    context.getRequest() != null ? context.getRequest().getText() : placeName,
+                    context.getPlaces());
+            if (classicPlan != null) {
+                context.setResponse(classicPlan);
+                context.setTerminated(true);
+                return;
+            }
             throw new BusinessException(400,
                     "Only one place found ('" + placeName + "'). At least two places are required for route planning.");
-        }
-    }
-
-    private String md5(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] digest = md.digest(input.getBytes());
-            StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            throw new BusinessException(500, "MD5 error: " + e.getMessage());
         }
     }
 }

@@ -33,18 +33,11 @@ public class PlanController {
         if (log.isInfoEnabled()) {
             try {
                 String json = objectMapper.writeValueAsString(response);
-                log.info("/api/plan/generate response: {}", abbreviate(json, 5000));
+                log.info("/api/plan/generate response: {}", json);
             } catch (Exception e) {
                 log.info("/api/plan/generate response (fallback): {}", response);
             }
         }
         return Result.success(response);
-    }
-
-    private String abbreviate(String text, int maxLen) {
-        if (text == null || text.length() <= maxLen) {
-            return text;
-        }
-        return text.substring(0, maxLen) + "...(truncated)";
     }
 }

@@ -39,6 +39,46 @@
         WHERE id = #{id}
     </select>
 
+    <select id="searchByKeywords" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_classic_plan
+        <where>
+            <foreach collection="keywords" item="keyword" separator=" OR ">
+                title ILIKE '%' || #{keyword} || '%'
+                OR description ILIKE '%' || #{keyword} || '%'
+                OR plan_data::text ILIKE '%' || #{keyword} || '%'
+            </foreach>
+        </where>
+        ORDER BY created_at DESC
+        LIMIT #{limit}
+    </select>
+
+    <select id="countSearchByKeywords" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM t_classic_plan
+        <where>
+            <foreach collection="keywords" item="keyword" separator=" OR ">
+                title ILIKE '%' || #{keyword} || '%'
+                OR description ILIKE '%' || #{keyword} || '%'
+                OR plan_data::text ILIKE '%' || #{keyword} || '%'
+            </foreach>
+        </where>
+    </select>
+
+    <select id="searchPageByKeywords" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_classic_plan
+        <where>
+            <foreach collection="keywords" item="keyword" separator=" OR ">
+                title ILIKE '%' || #{keyword} || '%'
+                OR description ILIKE '%' || #{keyword} || '%'
+                OR plan_data::text ILIKE '%' || #{keyword} || '%'
+            </foreach>
+        </where>
+        ORDER BY created_at DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
     <!-- ==================== Insert ==================== -->
 
     <insert id="insert" parameterType="cn.wym.wander.plan.entity.ClassicPlan">

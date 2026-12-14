@@ -1,4 +1,6 @@
 spring:
+  config:
+    import: optional:file:./config/application-local.yml
   application:
     name: wander-plan-task
   jackson:
@@ -31,29 +33,27 @@ wander:
       cron: ${CLASSIC_PLAN_SYNC_CRON:0 */5 * * * ?}
       ttl-seconds: ${CLASSIC_PLAN_CACHE_TTL_SECONDS:86400}
       page-sizes: [10]
-      plan-server-base-url: ${PLAN_SERVER_BASE_URL:http://localhost:8083}
-      plan-generate-path: ${PLAN_GENERATE_PATH:/api/classic-plans/route-matrix}
-      max-generate-per-run: ${CLASSIC_PLAN_MAX_GENERATE_PER_RUN:20}
-      retry-backoff-minutes: ${CLASSIC_PLAN_RETRY_BACKOFF_MINUTES:60}
-      connect-timeout-ms: ${PLAN_SERVER_CONNECT_TIMEOUT_MS:5000}
-      read-timeout-ms: ${PLAN_SERVER_READ_TIMEOUT_MS:20000}
+    classic-plan-enhance:
+      enabled: ${CLASSIC_PLAN_ENHANCE_ENABLED:true}
+      cron: ${CLASSIC_PLAN_ENHANCE_CRON:0 */20 * * * ?}
+      max-plans-per-run: ${CLASSIC_PLAN_ENHANCE_MAX_PLANS_PER_RUN:20}
+      retry-backoff-minutes: ${CLASSIC_PLAN_ENHANCE_RETRY_BACKOFF_MINUTES:30}
     classic-plan-image-sync:
       enabled: ${CLASSIC_PLAN_IMAGE_SYNC_ENABLED:true}
-      cron: ${CLASSIC_PLAN_IMAGE_SYNC_CRON:0 15 */1 * * ?}
-      provider: ${CLASSIC_PLAN_IMAGE_PROVIDER:auto}
-      foursquare-api-key: ${FOURSQUARE_API_KEY:XAIFFDAS4ZOKOHXP5T22CWKVWXGLJVWYQXSYTR43JUBV5AKH}
-      foursquare-base-url: ${FOURSQUARE_BASE_URL:https://api.foursquare.com}
+      cron: ${CLASSIC_PLAN_IMAGE_SYNC_CRON:0 */15 * * * ?}
+      provider: ${CLASSIC_PLAN_IMAGE_PROVIDER:google}
       google-api-key: ${GOOGLE_PLACES_API_KEY:}
       google-places-base-url: ${GOOGLE_PLACES_BASE_URL:https://places.googleapis.com}
-      public-base-url: ${CLASSIC_PLAN_IMAGE_PUBLIC_BASE_URL:http://localhost/img}
+      public-base-url: ${CLASSIC_PLAN_IMAGE_PUBLIC_BASE_URL:http://192.168.0.101:8081/img}
       download-root-dir: ${CLASSIC_PLAN_IMAGE_DOWNLOAD_ROOT_DIR:/Users/ringwu/dockers/nginx/img}
       relative-dir: ${CLASSIC_PLAN_IMAGE_RELATIVE_DIR:classic-plan}
       max-plans-per-run: ${CLASSIC_PLAN_IMAGE_MAX_PLANS_PER_RUN:10}
-      max-candidate-locations-per-plan: ${CLASSIC_PLAN_IMAGE_MAX_CANDIDATE_LOCATIONS_PER_PLAN:3}
-      retry-backoff-minutes: ${CLASSIC_PLAN_IMAGE_RETRY_BACKOFF_MINUTES:180}
+      max-candidate-locations-per-plan: ${CLASSIC_PLAN_IMAGE_MAX_CANDIDATE_LOCATIONS_PER_PLAN:0}
+      min-images-per-location: ${CLASSIC_PLAN_IMAGE_MIN_IMAGES_PER_LOCATION:3}
+      max-images-per-location: ${CLASSIC_PLAN_IMAGE_MAX_IMAGES_PER_LOCATION:5}
+      retry-backoff-minutes: ${CLASSIC_PLAN_IMAGE_RETRY_BACKOFF_MINUTES:30}
       search-radius-meters: ${CLASSIC_PLAN_IMAGE_SEARCH_RADIUS_METERS:5000}
       max-width-px: ${CLASSIC_PLAN_IMAGE_MAX_WIDTH_PX:1600}
-      foursquare-search-limit: ${FOURSQUARE_SEARCH_LIMIT:5}
       connect-timeout-ms: ${GOOGLE_PLACES_CONNECT_TIMEOUT_MS:5000}
       read-timeout-ms: ${GOOGLE_PLACES_READ_TIMEOUT_MS:30000}
 

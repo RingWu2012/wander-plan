@@ -25,14 +25,14 @@ CREATE INDEX IF NOT EXISTS idx_t_classic_plan_created_at ON t_classic_plan (crea
 -- -------------------------------------------------------
 INSERT INTO t_classic_plan (id, title, description, cover_image, view_count, like_count, plan_data, created_at)
 VALUES (
-    'cp_001',
+    'cp_tokyo_5d_a1b2c3d4',
     '东京5日精华游',
     '覆盖浅草寺、涉谷、富士山的经典东京五日游，含交通路线与推荐餐厅。',
     'https://cdn.example.com/covers/tokyo.jpg',
     12480,
     843,
     '{
-      "id": "tp_001",
+      "id": "tp_tokyo_5d_a1b2c3d4",
       "title": "东京5日精华游",
       "userId": "system",
       "travelMode": "moderate",

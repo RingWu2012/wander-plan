@@ -11,16 +11,10 @@ public class ClassicPlanImageSyncProperties {
     private boolean enabled = true;
 
     /** Cron expression for classic plan image sync. */
-    private String cron = "0 15 */1 * * ?";
+    private String cron = "0 */15 * * * ?";
 
-    /** Image provider: auto / foursquare / google. */
-    private String provider = "auto";
-
-    /** Foursquare Places API key. */
-    private String foursquareApiKey = "";
-
-    /** Base URL for Foursquare Places API v3. */
-    private String foursquareBaseUrl = "https://api.foursquare.com";
+    /** Image provider. Only google is supported. */
+    private String provider = "google";
 
     /** Google Places API key. */
     private String googleApiKey = "";
@@ -40,20 +34,23 @@ public class ClassicPlanImageSyncProperties {
     /** Max number of classic plans processed per run. */
     private int maxPlansPerRun = 10;
 
-    /** Max candidate locations searched per classic plan. */
-    private int maxCandidateLocationsPerPlan = 3;
+    /** Max candidate locations searched per classic plan. 0 means all locations. */
+    private int maxCandidateLocationsPerPlan = 0;
+
+    /** Minimum number of images required for one location to be considered complete. */
+    private int minImagesPerLocation = 3;
+
+    /** Best-effort upper bound of images downloaded for one location. */
+    private int maxImagesPerLocation = 5;
 
     /** Retry backoff after a failed sync. */
-    private int retryBackoffMinutes = 180;
+    private int retryBackoffMinutes = 30;
 
     /** Search radius for Google Places text search bias. */
     private int searchRadiusMeters = 5000;
 
     /** Max width requested from image providers when supported. */
     private int maxWidthPx = 1600;
-
-    /** Max Foursquare place candidates searched per location. */
-    private int foursquareSearchLimit = 5;
 
     /** HTTP connect timeout for image provider requests. */
     private int connectTimeoutMs = 5000;

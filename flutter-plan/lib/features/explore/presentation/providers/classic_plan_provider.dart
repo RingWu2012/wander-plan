@@ -9,39 +9,80 @@ import '../../data/repositories/classic_plan_repository.dart';
 
 class ClassicPlanListState {
   const ClassicPlanListState({
-    this.plans = const [],
+    this.browsePlans = const [],
     this.isLoading = false,
     this.isLoadingMore = false,
     this.hasMore = true,
     this.errorMessage,
     this.currentPage = 1,
+    this.searchQuery = '',
+    this.searchPlans = const [],
+    this.isSearching = false,
+    this.isSearchingMore = false,
+    this.searchHasMore = false,
+    this.searchErrorMessage,
+    this.currentSearchPage = 0,
   });
 
-  final List<ClassicPlan> plans;
+  final List<ClassicPlan> browsePlans;
   final bool isLoading; // 初始加载/刷新
   final bool isLoadingMore; // 上拉加载更多
   final bool hasMore;
   final String? errorMessage;
   final int currentPage;
+  final String searchQuery;
+  final List<ClassicPlan> searchPlans;
+  final bool isSearching;
+  final bool isSearchingMore;
+  final bool searchHasMore;
+  final String? searchErrorMessage;
+  final int currentSearchPage;
 
-  bool get isEmpty => !isLoading && plans.isEmpty && errorMessage == null;
+  bool get isSearchMode => searchQuery.trim().isNotEmpty;
+  List<ClassicPlan> get plans => isSearchMode ? searchPlans : browsePlans;
+  bool get displayIsLoading =>
+      isSearchMode ? isSearching && plans.isEmpty : isLoading;
+  bool get displayIsLoadingMore =>
+      isSearchMode ? isSearchingMore : isLoadingMore;
+  bool get displayHasMore => isSearchMode ? searchHasMore : hasMore;
+  String? get activeErrorMessage =>
+      isSearchMode ? searchErrorMessage : errorMessage;
+  bool get isEmpty =>
+      !displayIsLoading && plans.isEmpty && activeErrorMessage == null;
 
   ClassicPlanListState copyWith({
-    List<ClassicPlan>? plans,
+    List<ClassicPlan>? browsePlans,
     bool? isLoading,
     bool? isLoadingMore,
     bool? hasMore,
     String? errorMessage,
     bool clearError = false,
     int? currentPage,
+    String? searchQuery,
+    List<ClassicPlan>? searchPlans,
+    bool? isSearching,
+    bool? isSearchingMore,
+    bool? searchHasMore,
+    String? searchErrorMessage,
+    bool clearSearchError = false,
+    int? currentSearchPage,
   }) {
     return ClassicPlanListState(
-      plans: plans ?? this.plans,
+      browsePlans: browsePlans ?? this.browsePlans,
       isLoading: isLoading ?? this.isLoading,
       isLoadingMore: isLoadingMore ?? this.isLoadingMore,
       hasMore: hasMore ?? this.hasMore,
       errorMessage: clearError ? null : errorMessage ?? this.errorMessage,
       currentPage: currentPage ?? this.currentPage,
+      searchQuery: searchQuery ?? this.searchQuery,
+      searchPlans: searchPlans ?? this.searchPlans,
+      isSearching: isSearching ?? this.isSearching,
+      isSearchingMore: isSearchingMore ?? this.isSearchingMore,
+      searchHasMore: searchHasMore ?? this.searchHasMore,
+      searchErrorMessage: clearSearchError
+          ? null
+          : searchErrorMessage ?? this.searchErrorMessage,
+      currentSearchPage: currentSearchPage ?? this.currentSearchPage,
     );
   }
 }
@@ -87,6 +128,7 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
   }
 
   final ClassicPlanRepository _repo;
+  int _searchRequestId = 0;
 
   // ── 初始加载 ──────────────────────────────────────────────
 
@@ -96,14 +138,14 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
     try {
       final plans = await _repo.getPage(1, pageSize: _kPageSize);
       state = state.copyWith(
-        plans: plans,
+        browsePlans: plans,
         isLoading: false,
         currentPage: 1,
         hasMore: plans.length >= _kPageSize,
         clearError: true,
       );
     } catch (e) {
-      final hasPlans = state.plans.isNotEmpty;
+      final hasPlans = state.browsePlans.isNotEmpty;
       state = state.copyWith(
         isLoading: false,
         clearError: hasPlans,
@@ -115,18 +157,22 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
   // ── 下拉刷新 ──────────────────────────────────────────────
 
   Future<void> refresh() async {
+    if (state.isSearchMode) {
+      await search(state.searchQuery, forceRemote: true);
+      return;
+    }
     state = state.copyWith(isLoading: true, clearError: true);
     try {
       final plans = await _repo.refresh(pageSize: _kPageSize);
       state = state.copyWith(
-        plans: plans,
+        browsePlans: plans,
         isLoading: false,
         currentPage: 1,
         hasMore: plans.length >= _kPageSize,
         clearError: true,
       );
     } catch (e) {
-      final hasPlans = state.plans.isNotEmpty;
+      final hasPlans = state.browsePlans.isNotEmpty;
       state = state.copyWith(
         isLoading: false,
         clearError: hasPlans,
@@ -138,20 +184,24 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
   // ── 加载更多 ──────────────────────────────────────────────
 
   Future<void> loadMore() async {
+    if (state.isSearchMode) {
+      await _loadMoreSearch();
+      return;
+    }
     if (state.isLoadingMore || !state.hasMore) return;
     state = state.copyWith(isLoadingMore: true);
     try {
       final nextPage = state.currentPage + 1;
       final more = await _repo.getPage(nextPage, pageSize: _kPageSize);
       state = state.copyWith(
-        plans: [...state.plans, ...more],
+        browsePlans: [...state.browsePlans, ...more],
         isLoadingMore: false,
         currentPage: nextPage,
         hasMore: more.length >= _kPageSize,
         clearError: true,
       );
     } catch (e) {
-      final hasPlans = state.plans.isNotEmpty;
+      final hasPlans = state.browsePlans.isNotEmpty;
       state = state.copyWith(
         isLoadingMore: false,
         clearError: hasPlans,
@@ -160,17 +210,115 @@ class ClassicPlanListNotifier extends StateNotifier<ClassicPlanListState> {
     }
   }
 
+  Future<void> search(
+    String query, {
+    bool forceRemote = false,
+  }) async {
+    final trimmed = query.trim();
+    final requestId = ++_searchRequestId;
+    if (trimmed.isEmpty) {
+      state = state.copyWith(
+        searchQuery: '',
+        searchPlans: const [],
+        isSearching: false,
+        isSearchingMore: false,
+        searchHasMore: false,
+        currentSearchPage: 0,
+        clearSearchError: true,
+      );
+      return;
+    }
+
+    final localResults = await _repo.searchLocal(trimmed, limit: _kPageSize);
+    if (requestId != _searchRequestId) return;
+
+    state = state.copyWith(
+      searchQuery: trimmed,
+      searchPlans: localResults,
+      isSearching: true,
+      isSearchingMore: false,
+      searchHasMore: true,
+      currentSearchPage: 0,
+      clearSearchError: true,
+    );
+
+    try {
+      final remoteResults = await _repo.searchRemote(
+        trimmed,
+        page: 1,
+        pageSize: _kPageSize,
+      );
+      if (requestId != _searchRequestId) return;
+      state = state.copyWith(
+        searchPlans: remoteResults,
+        isSearching: false,
+        currentSearchPage: 1,
+        searchHasMore: remoteResults.length >= _kPageSize,
+        clearSearchError: true,
+      );
+    } catch (e) {
+      if (requestId != _searchRequestId) return;
+      final hasPlans = localResults.isNotEmpty;
+      state = state.copyWith(
+        isSearching: false,
+        searchHasMore: false,
+        clearSearchError: hasPlans,
+        searchErrorMessage:
+            hasPlans && !forceRemote ? null : _friendlyErrorMessage('搜索', e),
+      );
+    }
+  }
+
+  Future<void> _loadMoreSearch() async {
+    if (state.isSearchingMore || !state.searchHasMore) return;
+    if (state.currentSearchPage < 1) return;
+
+    state = state.copyWith(isSearchingMore: true, clearSearchError: true);
+    try {
+      final nextPage = state.currentSearchPage + 1;
+      final more = await _repo.searchRemote(
+        state.searchQuery,
+        page: nextPage,
+        pageSize: _kPageSize,
+      );
+      final merged = [
+        ...state.searchPlans,
+        ...more
+            .where((plan) => state.searchPlans.every((it) => it.id != plan.id)),
+      ];
+      state = state.copyWith(
+        searchPlans: merged,
+        isSearchingMore: false,
+        currentSearchPage: nextPage,
+        searchHasMore: more.length >= _kPageSize,
+        clearSearchError: true,
+      );
+    } catch (e) {
+      final hasPlans = state.searchPlans.isNotEmpty;
+      state = state.copyWith(
+        isSearchingMore: false,
+        searchHasMore: false,
+        clearSearchError: hasPlans,
+        searchErrorMessage: hasPlans ? null : _friendlyErrorMessage('搜索', e),
+      );
+    }
+  }
+
   // ── 点赞 ──────────────────────────────────────────────────
 
   Future<void> likePlan(String planId) async {
-    // 乐观更新 UI
-    final updated = state.plans.map((p) {
-      if (p.id == planId) {
-        return p.copyWith(likeCount: p.likeCount + 1);
-      }
-      return p;
+    final updatedBrowse = state.browsePlans.map((p) {
+      if (p.id != planId) return p;
+      return p.copyWith(likeCount: p.likeCount + 1);
     }).toList();
-    state = state.copyWith(plans: updated);
+    final updatedSearch = state.searchPlans.map((p) {
+      if (p.id != planId) return p;
+      return p.copyWith(likeCount: p.likeCount + 1);
+    }).toList();
+    state = state.copyWith(
+      browsePlans: updatedBrowse,
+      searchPlans: updatedSearch,
+    );
     await _repo.likePlan(planId);
   }
 }

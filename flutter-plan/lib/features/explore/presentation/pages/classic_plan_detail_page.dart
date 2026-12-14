@@ -311,38 +311,14 @@ class _GalleryDisplayImage {
 }
 
 List<_GalleryDisplayImage> _buildGalleryImages(TravelPlan plan) {
-  final deduped = <String, _GalleryDisplayImage>{};
-
-  void addImages(Iterable<PlanImage> images) {
-    for (final image in images) {
-      final resolvedUrl = resolveClassicPlanCoverUrl(image.url);
-      if (resolvedUrl == null || resolvedUrl.trim().isEmpty) {
-        continue;
-      }
-      deduped.putIfAbsent(
-        resolvedUrl,
-        () => _GalleryDisplayImage(
-          url: resolvedUrl,
+  return classicPlanRepresentativeImages(plan)
+      .map(
+        (image) => _GalleryDisplayImage(
+          url: image.url,
           title: image.title,
         ),
-      );
-    }
-  }
-
-  if (plan.galleryImages.isNotEmpty) {
-    addImages(plan.galleryImages);
-  }
-  if (deduped.isEmpty && plan.locationImages.isNotEmpty) {
-    for (final images in plan.locationImages.values) {
-      addImages(images);
-    }
-  }
-  if (deduped.isEmpty) {
-    for (final location in plan.locations) {
-      addImages(location.images);
-    }
-  }
-  return deduped.values.toList(growable: false);
+      )
+      .toList(growable: false);
 }
 
 List<_GalleryDisplayImage> _buildPreviewImages({

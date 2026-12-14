@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
@@ -52,6 +54,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   final ScrollController _scrollCtrl = ScrollController();
   int _filterIndex = 0;
   String _searchQuery = '';
+  Timer? _searchDebounce;
 
   @override
   void initState() {
@@ -61,6 +64,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -76,10 +80,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
   List<ClassicPlan> _filtered(List<ClassicPlan> all) {
     return all.where((p) {
       final matchFilter = _matchFilter(p, _filterIndex);
-      final matchSearch = _searchQuery.isEmpty ||
-          p.title.contains(_searchQuery) ||
-          p.plan.locations.any((l) => l.name.contains(_searchQuery));
-      return matchFilter && matchSearch;
+      return matchFilter;
     }).toList();
   }
 
@@ -115,7 +116,20 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                     ),
                     child: TextField(
                       controller: _searchCtrl,
-                      onChanged: (v) => setState(() => _searchQuery = v),
+                      onChanged: (v) {
+                        setState(() => _searchQuery = v);
+                        _searchDebounce?.cancel();
+                        if (v.trim().isEmpty) {
+                          ref.read(classicPlanListProvider.notifier).search('');
+                          return;
+                        }
+                        _searchDebounce = Timer(
+                          const Duration(milliseconds: 350),
+                          () => ref
+                              .read(classicPlanListProvider.notifier)
+                              .search(v),
+                        );
+                      },
                       decoration: InputDecoration(
                         hintText: '搜索目的地、路线名',
                         prefixIcon: const Icon(Icons.search, size: 20),
@@ -123,8 +137,12 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
                             ? IconButton(
                                 icon: const Icon(Icons.clear, size: 18),
                                 onPressed: () {
+                                  _searchDebounce?.cancel();
                                   _searchCtrl.clear();
                                   setState(() => _searchQuery = '');
+                                  ref
+                                      .read(classicPlanListProvider.notifier)
+                                      .search('');
                                 },
                               )
                             : null,
@@ -169,20 +187,29 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
             ),
 
             // ── 结果数量 or 错误提示 ─────────────────────────
-            if (listState.errorMessage != null)
+            if (listState.activeErrorMessage != null)
               SliverToBoxAdapter(
                 child: _ErrorBanner(
-                    message: listState.errorMessage!,
-                    onRetry: () => ref
-                        .read(classicPlanListProvider.notifier)
-                        .loadFirstPage()),
+                    message: listState.activeErrorMessage!,
+                    onRetry: () {
+                      final notifier =
+                          ref.read(classicPlanListProvider.notifier);
+                      if (listState.isSearchMode) {
+                        notifier.search(listState.searchQuery,
+                            forceRemote: true);
+                      } else {
+                        notifier.loadFirstPage();
+                      }
+                    }),
               )
             else
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Text(
-                    listState.isLoading ? '加载中…' : '${plans.length} 条精选路线',
+                    listState.isSearchMode && listState.isSearching
+                        ? '搜索中…'
+                        : '${plans.length} 条精选路线',
                     style: TextStyle(
                         fontSize: 12, color: theme.colorScheme.outline),
                   ),
@@ -190,7 +217,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
               ),
 
             // ── 初始加载中 ──────────────────────────────────
-            if (listState.isLoading)
+            if (listState.displayIsLoading)
               const SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(child: CircularProgressIndicator()),
@@ -236,7 +263,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
               ),
 
             // ── 加载更多指示器 ───────────────────────────────
-            if (listState.isLoadingMore)
+            if (listState.displayIsLoadingMore)
               const SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.symmetric(vertical: 16),
@@ -245,7 +272,7 @@ class _ExplorePageState extends ConsumerState<ExplorePage> {
               ),
 
             // ── 没有更多 ─────────────────────────────────────
-            if (!listState.hasMore && plans.isNotEmpty)
+            if (!listState.displayHasMore && plans.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),

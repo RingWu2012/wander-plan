@@ -29,7 +29,7 @@ public class PlaceController {
     @GetMapping("/decode")
     @Operation(
             summary = "地名编解码",
-            description = "根据地名查询坐标及编解码信息。查询顺序：Redis 缓存 → 数据库 → Google Geocoding API"
+            description = "根据地名查询坐标及编解码信息。查询顺序：Redis 缓存 → 本地数据库 → Photon 地理编码服务"
     )
     public Result<Object> decode(
             @Parameter(description = "地名，支持中文、英文", required = true, example = "北京")

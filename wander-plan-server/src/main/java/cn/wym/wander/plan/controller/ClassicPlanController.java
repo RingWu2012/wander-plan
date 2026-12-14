@@ -1,13 +1,10 @@
 package cn.wym.wander.plan.controller;
 
 import cn.wym.wander.plan.dto.Result;
-import cn.wym.wander.plan.dto.classic.ClassicRouteMatrixRequest;
-import cn.wym.wander.plan.dto.classic.ClassicRouteMatrixResponse;
 import cn.wym.wander.plan.dto.classic.ClassicPlanPageResult;
 import cn.wym.wander.plan.dto.classic.ClassicPlanVO;
 import cn.wym.wander.plan.dto.classic.GenerateClassicPlanRequest;
 import cn.wym.wander.plan.service.ClassicPlanGenerateService;
-import cn.wym.wander.plan.service.ClassicRouteMatrixService;
 import cn.wym.wander.plan.service.ClassicPlanService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -31,7 +28,6 @@ public class ClassicPlanController {
 
     private final ClassicPlanService classicPlanService;
     private final ClassicPlanGenerateService classicPlanGenerateService;
-    private final ClassicRouteMatrixService classicRouteMatrixService;
 
     /**
      * GET /api/classic-plans?page=1&pageSize=10
@@ -49,13 +45,29 @@ public class ClassicPlanController {
         return classicPlanService.listClassicPlans(page, pageSize);
     }
 
+    @GetMapping("/search")
+    @Operation(summary = "Search classic plans",
+               description = "Search curated classic travel plans by keyword, with Redis cache first and DB fallback")
+    public ClassicPlanPageResult searchClassicPlans(
+            @Parameter(description = "Keyword for plan title, description, or location names", example = "京都")
+            @RequestParam String keyword,
+            @Parameter(description = "Page number (1-based)", example = "1")
+            @RequestParam(defaultValue = "1") int page,
+            @Parameter(description = "Number of items per page", example = "10")
+            @RequestParam(defaultValue = "10") int pageSize) {
+
+        if (page < 1) page = 1;
+        if (pageSize < 1 || pageSize > 100) pageSize = 10;
+        return classicPlanService.searchClassicPlans(keyword, page, pageSize);
+    }
+
     /**
      * GET /api/classic-plans/:id
      */
     @GetMapping("/{id}")
     @Operation(summary = "Get classic plan by id", description = "Returns full detail of a classic travel plan")
     public Result<ClassicPlanVO> getClassicPlan(
-            @Parameter(description = "Classic plan id, e.g. cp_001")
+            @Parameter(description = "Classic plan id, e.g. cp_yunnan_7d_a1b2c3d4")
             @PathVariable String id) {
 
         return Result.ok(classicPlanService.getClassicPlanById(id));
@@ -73,18 +85,5 @@ public class ClassicPlanController {
             @Valid @RequestBody GenerateClassicPlanRequest request) {
 
         return Result.ok(classicPlanGenerateService.generate(request));
-    }
-
-    /**
-     * POST /api/classic-plans/route-matrix
-     * Body: { "places": [{ "id": "loc_1", "name": "A", "latitude": 0, "longitude": 0 }, ...] }
-     * 直接基于坐标生成全点对路线矩阵（含 geometry）。
-     */
-    @PostMapping("/route-matrix")
-    @Operation(summary = "Build full pair route matrix for classic plan points",
-            description = "Computes routes for every point pair using coordinates directly and returns geometry data")
-    public Result<ClassicRouteMatrixResponse> routeMatrix(
-            @Valid @RequestBody ClassicRouteMatrixRequest request) {
-        return Result.success(classicRouteMatrixService.buildRouteMatrix(request));
     }
 }

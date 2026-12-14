@@ -78,6 +78,55 @@ class ClassicPlanRepository {
     }
   }
 
+  Future<List<ClassicPlan>> searchLocal(
+    String keyword, {
+    int limit = 10,
+  }) async {
+    final trimmed = keyword.trim();
+    if (trimmed.isEmpty) return const [];
+
+    final entries = await isar.isarClassicPlans.where().findAll();
+    final normalized = trimmed.toLowerCase();
+    final matches = <ClassicPlan>[];
+
+    for (final entry in entries) {
+      try {
+        final plan = ClassicPlan.fromJson(
+          jsonDecode(entry.planJson) as Map<String, dynamic>,
+        );
+        if (_matchesKeyword(plan, normalized)) {
+          matches.add(plan);
+        }
+      } catch (e) {
+        debugPrint('[ClassicPlanRepo] searchLocal parse error: $e');
+      }
+    }
+
+    matches.sort((a, b) {
+      final aTime = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final bTime = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return bTime.compareTo(aTime);
+    });
+    if (matches.length <= limit) return matches;
+    return matches.take(limit).toList();
+  }
+
+  Future<List<ClassicPlan>> searchRemote(
+    String keyword, {
+    int page = 1,
+    int pageSize = 10,
+  }) async {
+    final result = await apiService.searchClassicPlans(
+      keyword: keyword,
+      page: page,
+      pageSize: pageSize,
+    );
+    for (final plan in result.items) {
+      await _upsertDetailCache(plan);
+    }
+    return result.items;
+  }
+
   // ── 获取详情（网络优先，失败回退缓存/传入值）──────────────────
 
   Future<ClassicPlan> getDetail(
@@ -216,6 +265,16 @@ class ClassicPlanRepository {
           ..cachedAt = now);
       }
     });
+  }
+
+  bool _matchesKeyword(ClassicPlan plan, String keyword) {
+    bool contains(String? text) => (text ?? '').toLowerCase().contains(keyword);
+
+    if (contains(plan.title) || contains(plan.description)) {
+      return true;
+    }
+
+    return plan.plan.locations.any((location) => contains(location.name));
   }
 }
 

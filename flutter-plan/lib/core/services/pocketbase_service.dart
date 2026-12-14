@@ -14,6 +14,7 @@ import '../config/app_env.dart';
 // ─────────────────────────────────────────────────────────────
 const String _pbBaseUrl = AppEnv.pocketBaseUrl;
 const String _kDeviceIdKey = 'pb_device_id';
+const String _kDevicePasswordKey = 'pb_device_password';
 const String _kAuthTokenKey = 'pb_auth_token';
 
 // ─────────────────────────────────────────────────────────────
@@ -100,13 +101,22 @@ class PocketBaseService {
   Future<void> _signInWithDevice(SharedPreferences prefs) async {
     try {
       String deviceId = prefs.getString(_kDeviceIdKey) ?? '';
+      final existingDevice = deviceId.isNotEmpty;
       if (deviceId.isEmpty) {
         deviceId = _generateDeviceId();
         await prefs.setString(_kDeviceIdKey, deviceId);
       }
 
       final email = 'device_$deviceId@wanderplan.local';
-      const password = ''; // 固定密码（非敏感：仅设备账号）
+      const legacyPassword =
+          String.fromEnvironment('POCKETBASE_DEVICE_PASSWORD');
+      var password = prefs.getString(_kDevicePasswordKey);
+      if (password == null || password.isEmpty) {
+        password = existingDevice && legacyPassword.isNotEmpty
+            ? legacyPassword
+            : generateToken();
+        await prefs.setString(_kDevicePasswordKey, password);
+      }
 
       try {
         // 先尝试登录（账号已存在）

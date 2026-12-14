@@ -8,6 +8,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -39,15 +40,20 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Component
 public class ClassicPlanImageSyncJob {
+
+    private static final String DETAIL_KEY_PREFIX = "classic_plan:detail:";
+    private static final String PAGE_KEY_PATTERN = "classic_plan:page:*";
 
     private static final String SQL_ALL_CLASSIC_PLANS =
             "SELECT cp.id, cp.title, cp.cover_image, cp.plan_data::text AS plan_data, cp.created_at, " +
@@ -96,20 +102,26 @@ public class ClassicPlanImageSyncJob {
             ")";
 
     private static final String SQL_DROP_OLD_REL_CONSTRAINT =
-            "ALTER TABLE t_classic_plan_image_rel DROP CONSTRAINT IF EXISTS uk_t_classic_plan_image_rel_plan_type";
+            "ALTER TABLE t_classic_plan_image_rel " +
+            "DROP CONSTRAINT IF EXISTS uk_t_classic_plan_image_rel_plan_type, " +
+            "DROP CONSTRAINT IF EXISTS uk_t_classic_plan_image_rel_plan_type_location";
 
     private static final String SQL_ADD_REL_CONSTRAINT =
             "DO $$ BEGIN " +
             "IF NOT EXISTS ( " +
-            "SELECT 1 FROM pg_constraint WHERE conname = 'uk_t_classic_plan_image_rel_plan_type_location' " +
+            "SELECT 1 FROM pg_constraint WHERE conname = 'uk_t_classic_plan_image_rel_plan_type_location_sort' " +
             ") THEN " +
             "ALTER TABLE t_classic_plan_image_rel " +
-            "ADD CONSTRAINT uk_t_classic_plan_image_rel_plan_type_location UNIQUE (plan_id, relation_type, location_id); " +
+            "ADD CONSTRAINT uk_t_classic_plan_image_rel_plan_type_location_sort " +
+            "UNIQUE (plan_id, relation_type, location_id, sort_order); " +
             "END IF; " +
             "END $$";
 
     private static final String SQL_NORMALIZE_COVER_RELATION =
             "UPDATE t_classic_plan_image_rel SET location_id = '' WHERE relation_type = 'cover' AND location_id <> ''";
+
+    private static final String SQL_NORMALIZE_COVER_SORT_ORDER =
+            "UPDATE t_classic_plan_image_rel SET sort_order = 0 WHERE relation_type = 'cover' AND sort_order <> 0";
 
     private static final String SQL_CREATE_SYNC_STATE_TABLE =
             "CREATE TABLE IF NOT EXISTS t_classic_plan_image_sync_state (" +
@@ -143,7 +155,7 @@ public class ClassicPlanImageSyncJob {
             "INSERT INTO t_classic_plan_image_rel " +
             "(plan_id, image_id, relation_type, location_id, sort_order, created_at, updated_at) " +
             "VALUES (?, ?, ?, ?, ?, NOW(), NOW()) " +
-            "ON CONFLICT (plan_id, relation_type, location_id) DO UPDATE SET " +
+            "ON CONFLICT (plan_id, relation_type, location_id, sort_order) DO UPDATE SET " +
             "image_id = EXCLUDED.image_id, location_id = EXCLUDED.location_id, sort_order = EXCLUDED.sort_order, updated_at = NOW()";
 
     private static final String SQL_PLAN_IMAGE_RELATIONS =
@@ -185,20 +197,21 @@ public class ClassicPlanImageSyncJob {
             "WHERE id = ?";
 
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<Map<String, Object>>() {};
-    private static final String PROVIDER_AUTO = "auto";
-    private static final String PROVIDER_FOURSQUARE = "foursquare";
     private static final String PROVIDER_GOOGLE = "google";
 
     private final JdbcTemplate jdbcTemplate;
+    private final RedisTemplate<String, Object> redisTemplate;
     private final ObjectMapper objectMapper;
     private final ClassicPlanImageSyncProperties properties;
     private final RestTemplate imageRestTemplate;
 
     public ClassicPlanImageSyncJob(JdbcTemplate jdbcTemplate,
+                                   RedisTemplate<String, Object> redisTemplate,
                                    ObjectMapper objectMapper,
                                    ClassicPlanImageSyncProperties properties,
                                    @Qualifier("classicPlanImageRestTemplate") RestTemplate imageRestTemplate) {
         this.jdbcTemplate = jdbcTemplate;
+        this.redisTemplate = redisTemplate;
         this.objectMapper = objectMapper;
         this.properties = properties;
         this.imageRestTemplate = imageRestTemplate;
@@ -213,7 +226,7 @@ public class ClassicPlanImageSyncJob {
         syncClassicPlanImages();
     }
 
-    @Scheduled(cron = "${wander.task.classic-plan-image-sync.cron:0 15 */1 * * ?}")
+    @Scheduled(cron = "${wander.task.classic-plan-image-sync.cron:0 */15 * * * ?}")
     public void scheduledSyncClassicPlanImages() {
         if (!properties.isEnabled()) {
             return;
@@ -236,10 +249,13 @@ public class ClassicPlanImageSyncJob {
         int scanned = 0;
         int attempted = 0;
         int succeeded = 0;
+        int partial = 0;
         int failed = 0;
         int skippedByQuota = 0;
         int skippedByBackoff = 0;
         int skippedUpToDate = 0;
+        int minImagesPerLocation = Math.max(1, properties.getMinImagesPerLocation());
+        int maxImagesPerLocation = Math.max(minImagesPerLocation, properties.getMaxImagesPerLocation());
 
         try {
             ensureTables();
@@ -251,17 +267,32 @@ public class ClassicPlanImageSyncJob {
                 scanned++;
                 String planId = asString(row.get("id"));
                 Map<String, Object> plan = parseJsonMap(asString(row.get("plan_data")), "plan_data");
+                List<LocationCandidate> candidates = extractCandidateLocations(plan);
+                if (candidates.isEmpty()) {
+                    failed++;
+                    markFailure(planId, null, "No valid locations found in classic plan", now);
+                    log.warn("Classic plan image sync failed for planId={}: no valid locations found", planId);
+                    continue;
+                }
+
+                List<ExistingImageRelation> existingRelations = loadExistingImageRelations(planId);
+                Map<String, List<ExistingImageRelation>> usableRelations =
+                        buildUsableLocationRelationMap(existingRelations, candidates);
                 String requestHash = buildRequestHash(plan);
                 boolean hashMatched = hasText(requestHash) && requestHash.equals(asString(row.get("image_request_hash")));
-                boolean coverReady = hasUsableCover(row);
+                boolean coverReady = hasUsableCover(row) || hasUsableCoverRelation(existingRelations);
+                boolean imagesComplete = hasCompleteLocationCoverage(candidates, usableRelations, minImagesPerLocation);
 
-                if (hashMatched && coverReady) {
+                if (hashMatched && coverReady && imagesComplete) {
                     String currentCover = asString(row.get("cover_image"));
                     String storedPublicUrl = asString(row.get("cover_public_url"));
-                    if (hasText(storedPublicUrl) && !storedPublicUrl.equals(currentCover)) {
-                        List<ExistingImageRelation> refreshedRelations = loadExistingImageRelations(planId);
-                        Map<String, Object> updatedPlan = mergeImagesIntoPlan(plan, refreshedRelations);
-                        updateClassicPlanContent(planId, storedPublicUrl, updatedPlan);
+                    ExistingImageRelation selectedCover = selectCoverRelation(existingRelations, candidates, planId, plan);
+                    String nextCoverUrl = hasText(storedPublicUrl)
+                            ? storedPublicUrl
+                            : selectedCover == null ? null : selectedCover.publicUrl;
+                    if (hasText(nextCoverUrl) && !nextCoverUrl.equals(currentCover)) {
+                        Map<String, Object> updatedPlan = mergeImagesIntoPlan(plan, existingRelations);
+                        updateClassicPlanContent(planId, nextCoverUrl, updatedPlan);
                     }
                     skippedUpToDate++;
                     continue;
@@ -271,41 +302,68 @@ public class ClassicPlanImageSyncJob {
                     skippedByQuota++;
                     continue;
                 }
-                if (!isRetryAllowed(row.get("image_next_retry_at"), now)) {
+                if (!isRetryAllowed(row.get("image_next_retry_at"), now, coverReady && imagesComplete, hashMatched)) {
                     skippedByBackoff++;
                     continue;
                 }
 
                 attempted++;
                 try {
-                    List<LocationCandidate> candidates = extractCandidateLocations(plan);
-                    if (candidates.isEmpty()) {
-                        throw new IllegalStateException("No valid locations found in classic plan");
+                    Map<String, List<Long>> locationAssetIds =
+                            buildLocationAssetIdMap(usableRelations, maxImagesPerLocation);
+                    for (LocationCandidate candidate : candidates) {
+                        locationAssetIds.putIfAbsent(candidate.id, new ArrayList<Long>());
                     }
 
-                    List<ExistingImageRelation> existingRelations = loadExistingImageRelations(planId);
-                    List<DownloadedImage> downloadedImages = downloadLocationImages(planId, asString(row.get("title")), candidates);
-                    if (downloadedImages.isEmpty()) {
-                        throw new IllegalStateException("No image downloaded from active image provider");
+                    List<LocationCandidate> pendingCandidates = filterCandidatesNeedingSync(
+                            candidates,
+                            usableRelations,
+                            minImagesPerLocation);
+                    if (!pendingCandidates.isEmpty()) {
+                        List<DownloadedImage> downloadedImages =
+                                downloadLocationImages(
+                                        planId,
+                                        asString(row.get("title")),
+                                        pendingCandidates,
+                                        usableRelations,
+                                        maxImagesPerLocation);
+                        if (downloadedImages.isEmpty() && totalAssetCount(locationAssetIds) == 0) {
+                            throw new IllegalStateException("No image downloaded from active image provider");
+                        }
+                        Map<String, List<Long>> downloadedAssetIds =
+                                saveLocationAssets(planId, downloadedImages);
+                        mergeLocationAssetIds(locationAssetIds, downloadedAssetIds, maxImagesPerLocation);
                     }
 
-                    Map<String, Long> locationAssetIds = saveLocationAssets(planId, existingRelations, downloadedImages);
-                    DownloadedImage coverImage = downloadedImages.get(0);
-                    Long coverAssetId = locationAssetIds.get(coverImage.locationId);
-                    if (coverAssetId == null) {
-                        throw new IllegalStateException("Cover asset is missing after save");
-                    }
-
-                    upsertRelation(planId, coverAssetId, "cover", "", 0);
-                    cleanupStaleLocationRelations(existingRelations, locationAssetIds);
+                    cleanupStaleLocationRelations(planId, existingRelations, locationAssetIds, candidates, plan);
 
                     List<ExistingImageRelation> refreshedRelations = loadExistingImageRelations(planId);
+                    ExistingImageRelation selectedCover = selectCoverRelation(refreshedRelations, candidates, planId, plan);
+                    if (selectedCover == null || selectedCover.assetId == null || !hasText(selectedCover.publicUrl)) {
+                        throw new IllegalStateException("No usable cover image found after sync");
+                    }
+
+                    upsertRelation(planId, selectedCover.assetId, "cover", "", 0);
+
+                    refreshedRelations = loadExistingImageRelations(planId);
                     Map<String, Object> updatedPlan = mergeImagesIntoPlan(plan, refreshedRelations);
-                    updateClassicPlanContent(planId, coverImage.publicUrl, updatedPlan);
-                    markSuccess(planId, requestHash, now);
-                    succeeded++;
-                    log.info("Classic plan images synced. planId={}, imageCount={}, coverLocationId={}",
-                            planId, refreshedRelations.size(), coverImage.locationId);
+                    updateClassicPlanContent(planId, selectedCover.publicUrl, updatedPlan);
+
+                    Map<String, List<ExistingImageRelation>> refreshedUsableRelations =
+                            buildUsableLocationRelationMap(refreshedRelations, candidates);
+                    List<LocationCandidate> missingCandidates =
+                            filterCandidatesNeedingSync(candidates, refreshedUsableRelations, minImagesPerLocation);
+                    if (missingCandidates.isEmpty()) {
+                        markSuccess(planId, requestHash, now);
+                        succeeded++;
+                        log.info("Classic plan images synced. planId={}, locationCount={}, coverLocationId={}",
+                                planId, refreshedUsableRelations.size(), selectedCover.locationId);
+                    } else {
+                        partial++;
+                        markFailure(planId, requestHash, buildPendingMessage(missingCandidates), now);
+                        log.info("Classic plan images partially synced. planId={}, completed={}, pending={}",
+                                planId, refreshedUsableRelations.size(), missingCandidates.size());
+                    }
                 } catch (Exception e) {
                     failed++;
                     markFailure(planId, requestHash, e.getMessage(), now);
@@ -313,9 +371,9 @@ public class ClassicPlanImageSyncJob {
                 }
             }
 
-            log.info("Classic plan image sync finished. scanned={}, attempted={}, succeeded={}, failed={}, " +
+            log.info("Classic plan image sync finished. scanned={}, attempted={}, succeeded={}, partial={}, failed={}, " +
                             "skippedUpToDate={}, skippedByQuota={}, skippedByBackoff={}, cost={}ms",
-                    scanned, attempted, succeeded, failed, skippedUpToDate, skippedByQuota, skippedByBackoff,
+                    scanned, attempted, succeeded, partial, failed, skippedUpToDate, skippedByQuota, skippedByBackoff,
                     System.currentTimeMillis() - start);
             log.info("Classic plan image sync provider used: {}", provider);
         } catch (DataAccessException e) {
@@ -331,23 +389,32 @@ public class ClassicPlanImageSyncJob {
         jdbcTemplate.execute(SQL_DROP_OLD_REL_CONSTRAINT);
         jdbcTemplate.execute(SQL_ADD_REL_CONSTRAINT);
         jdbcTemplate.execute(SQL_NORMALIZE_COVER_RELATION);
+        jdbcTemplate.execute(SQL_NORMALIZE_COVER_SORT_ORDER);
         jdbcTemplate.execute(SQL_CREATE_SYNC_STATE_TABLE);
         jdbcTemplate.execute(SQL_CREATE_SYNC_STATE_RETRY_INDEX);
     }
 
     private List<DownloadedImage> downloadLocationImages(String planId,
                                                          String planTitle,
-                                                         List<LocationCandidate> candidates) throws IOException {
+                                                         List<LocationCandidate> candidates,
+                                                         Map<String, List<ExistingImageRelation>> usableRelations,
+                                                         int maxImagesPerLocation) throws IOException {
         List<DownloadedImage> images = new ArrayList<DownloadedImage>();
         Exception lastException = null;
 
         for (LocationCandidate candidate : candidates) {
             try {
-                DownloadedImage image = downloadImageForLocation(planId, planTitle, candidate);
-                if (image != null) {
-                    image.sortOrder = images.size();
-                    images.add(image);
+                int existingCount = countUsableRelations(usableRelations.get(candidate.id));
+                int remainingSlots = Math.max(0, maxImagesPerLocation - existingCount);
+                if (remainingSlots <= 0) {
+                    continue;
                 }
+                images.addAll(downloadImagesForLocation(
+                        planId,
+                        planTitle,
+                        candidate,
+                        remainingSlots,
+                        nextSortOrder(usableRelations.get(candidate.id))));
             } catch (Exception e) {
                 lastException = e;
                 log.warn("Classic plan image candidate failed. planId={}, locationId={}, message={}",
@@ -364,136 +431,91 @@ public class ClassicPlanImageSyncJob {
         throw new IllegalStateException(lastException == null ? "No photo found from Google Places" : lastException.getMessage());
     }
 
-    private DownloadedImage downloadImageForLocation(String planId,
-                                                     String planTitle,
-                                                     LocationCandidate candidate) throws IOException {
-        String provider = resolveProvider();
-        if (PROVIDER_FOURSQUARE.equals(provider)) {
-            return downloadImageForLocationWithFoursquare(planId, planTitle, candidate);
-        }
-        return downloadImageForLocationWithGoogle(planId, planTitle, candidate);
+    private List<DownloadedImage> downloadImagesForLocation(String planId,
+                                                            String planTitle,
+                                                            LocationCandidate candidate,
+                                                            int limit,
+                                                            int startSortOrder) throws IOException {
+        return downloadImagesForLocationWithGoogle(planId, planTitle, candidate, limit, startSortOrder);
     }
 
-    private DownloadedImage downloadImageForLocationWithGoogle(String planId,
-                                                               String planTitle,
-                                                               LocationCandidate candidate) throws IOException {
+    private List<DownloadedImage> downloadImagesForLocationWithGoogle(String planId,
+                                                                      String planTitle,
+                                                                      LocationCandidate candidate,
+                                                                      int limit,
+                                                                      int startSortOrder) throws IOException {
+        List<DownloadedImage> downloadedImages = new ArrayList<DownloadedImage>();
         Exception lastException = null;
         List<String> searchTexts = buildSearchTexts(planTitle, candidate.name);
+        Set<String> seenPhotoNames = new java.util.LinkedHashSet<String>();
         for (String searchText : searchTexts) {
             try {
-                PlacePhotoCandidate photoCandidate = searchCoverPhoto(searchText, candidate);
-                if (photoCandidate == null) {
+                List<PlacePhotoCandidate> photoCandidates =
+                        searchPhotoCandidates(searchText, candidate, limit - downloadedImages.size(), seenPhotoNames);
+                if (photoCandidates.isEmpty()) {
                     continue;
                 }
 
-                String mediaUri = fetchPhotoMediaUri(photoCandidate.photoName);
-                if (!hasText(mediaUri)) {
-                    continue;
+                for (PlacePhotoCandidate photoCandidate : photoCandidates) {
+                    String mediaUri = fetchPhotoMediaUri(photoCandidate.photoName);
+                    if (!hasText(mediaUri)) {
+                        continue;
+                    }
+
+                    ResponseEntity<byte[]> imageResponse =
+                            imageRestTemplate.getForEntity(URI.create(mediaUri), byte[].class);
+                    byte[] bytes = imageResponse.getBody();
+                    if (bytes == null || bytes.length == 0) {
+                        throw new IllegalStateException("Downloaded image is empty");
+                    }
+
+                    String mimeType = normalizeMimeType(imageResponse.getHeaders().getContentType());
+                    String fileExt = resolveFileExtension(mimeType);
+                    int sortOrder = startSortOrder + downloadedImages.size();
+                    String relativePath = buildRelativePath(planId, candidate.id, sortOrder, fileExt);
+                    Path absolutePath = buildAbsolutePath(relativePath);
+                    Files.createDirectories(absolutePath.getParent());
+                    Files.copy(new ByteArrayInputStream(bytes), absolutePath, StandardCopyOption.REPLACE_EXISTING);
+
+                    ImageSize imageSize = detectImageSize(bytes);
+                    DownloadedImage downloadedImage = new DownloadedImage();
+                    downloadedImage.locationId = candidate.id;
+                    downloadedImage.title = firstNonBlank(photoCandidate.placeName, candidate.name);
+                    downloadedImage.placeId = photoCandidate.placeId;
+                    downloadedImage.source = "google_places";
+                    downloadedImage.mimeType = mimeType;
+                    downloadedImage.fileExt = fileExt;
+                    downloadedImage.fileSize = bytes.length;
+                    downloadedImage.width = positiveOrFallback(photoCandidate.width, imageSize.width);
+                    downloadedImage.height = positiveOrFallback(photoCandidate.height, imageSize.height);
+                    downloadedImage.authorName = photoCandidate.authorName;
+                    downloadedImage.authorUri = photoCandidate.authorUri;
+                    downloadedImage.authorPhotoUri = photoCandidate.authorPhotoUri;
+                    downloadedImage.localPath = absolutePath.toString();
+                    downloadedImage.publicUrl = buildPublicUrl(relativePath);
+                    downloadedImage.sha256 = sha256Hex(bytes);
+                    downloadedImage.sortOrder = sortOrder;
+                    downloadedImages.add(downloadedImage);
+
+                    if (downloadedImages.size() >= limit) {
+                        return downloadedImages;
+                    }
                 }
-
-                ResponseEntity<byte[]> imageResponse =
-                        imageRestTemplate.getForEntity(URI.create(mediaUri), byte[].class);
-                byte[] bytes = imageResponse.getBody();
-                if (bytes == null || bytes.length == 0) {
-                    throw new IllegalStateException("Downloaded image is empty");
-                }
-
-                String mimeType = normalizeMimeType(imageResponse.getHeaders().getContentType());
-                String fileExt = resolveFileExtension(mimeType);
-                String relativePath = buildRelativePath(planId, candidate.id, fileExt);
-                Path absolutePath = buildAbsolutePath(relativePath);
-                Files.createDirectories(absolutePath.getParent());
-                Files.copy(new ByteArrayInputStream(bytes), absolutePath, StandardCopyOption.REPLACE_EXISTING);
-
-                ImageSize imageSize = detectImageSize(bytes);
-                DownloadedImage downloadedImage = new DownloadedImage();
-                downloadedImage.locationId = candidate.id;
-                downloadedImage.title = firstNonBlank(photoCandidate.placeName, candidate.name);
-                downloadedImage.placeId = photoCandidate.placeId;
-                downloadedImage.source = "google_places";
-                downloadedImage.mimeType = mimeType;
-                downloadedImage.fileExt = fileExt;
-                downloadedImage.fileSize = bytes.length;
-                downloadedImage.width = positiveOrFallback(photoCandidate.width, imageSize.width);
-                downloadedImage.height = positiveOrFallback(photoCandidate.height, imageSize.height);
-                downloadedImage.authorName = photoCandidate.authorName;
-                downloadedImage.authorUri = photoCandidate.authorUri;
-                downloadedImage.authorPhotoUri = photoCandidate.authorPhotoUri;
-                downloadedImage.localPath = absolutePath.toString();
-                downloadedImage.publicUrl = buildPublicUrl(relativePath);
-                downloadedImage.sha256 = sha256Hex(bytes);
-                return downloadedImage;
             } catch (Exception e) {
                 lastException = e;
             }
         }
 
+        if (!downloadedImages.isEmpty()) {
+            return downloadedImages;
+        }
         if (lastException instanceof IOException) {
             throw (IOException) lastException;
         }
         if (lastException != null) {
             throw new IllegalStateException(lastException.getMessage(), lastException);
         }
-        return null;
-    }
-
-    private DownloadedImage downloadImageForLocationWithFoursquare(String planId,
-                                                                   String planTitle,
-                                                                   LocationCandidate candidate) throws IOException {
-        List<String> searchTexts = buildSearchTexts(planTitle, candidate.name);
-        Exception lastException = null;
-
-        for (String searchText : searchTexts) {
-            try {
-                FoursquarePhotoCandidate photoCandidate = searchFoursquarePhoto(searchText, candidate);
-                if (photoCandidate == null || !hasText(photoCandidate.photoUrl)) {
-                    continue;
-                }
-
-                ResponseEntity<byte[]> imageResponse =
-                        imageRestTemplate.getForEntity(URI.create(photoCandidate.photoUrl), byte[].class);
-                byte[] bytes = imageResponse.getBody();
-                if (bytes == null || bytes.length == 0) {
-                    throw new IllegalStateException("Downloaded image is empty");
-                }
-
-                String mimeType = normalizeMimeType(imageResponse.getHeaders().getContentType());
-                String fileExt = resolveFileExtension(mimeType);
-                String relativePath = buildRelativePath(planId, candidate.id, fileExt);
-                Path absolutePath = buildAbsolutePath(relativePath);
-                Files.createDirectories(absolutePath.getParent());
-                Files.copy(new ByteArrayInputStream(bytes), absolutePath, StandardCopyOption.REPLACE_EXISTING);
-
-                ImageSize imageSize = detectImageSize(bytes);
-                DownloadedImage downloadedImage = new DownloadedImage();
-                downloadedImage.locationId = candidate.id;
-                downloadedImage.title = firstNonBlank(photoCandidate.placeName, candidate.name);
-                downloadedImage.placeId = photoCandidate.placeId;
-                downloadedImage.source = "foursquare_places";
-                downloadedImage.mimeType = mimeType;
-                downloadedImage.fileExt = fileExt;
-                downloadedImage.fileSize = bytes.length;
-                downloadedImage.width = positiveOrFallback(photoCandidate.width, imageSize.width);
-                downloadedImage.height = positiveOrFallback(photoCandidate.height, imageSize.height);
-                downloadedImage.authorName = "";
-                downloadedImage.authorUri = "";
-                downloadedImage.authorPhotoUri = "";
-                downloadedImage.localPath = absolutePath.toString();
-                downloadedImage.publicUrl = buildPublicUrl(relativePath);
-                downloadedImage.sha256 = sha256Hex(bytes);
-                return downloadedImage;
-            } catch (Exception e) {
-                lastException = e;
-            }
-        }
-
-        if (lastException instanceof IOException) {
-            throw (IOException) lastException;
-        }
-        if (lastException != null) {
-            throw new IllegalStateException(lastException.getMessage(), lastException);
-        }
-        return null;
+        return downloadedImages;
     }
 
     private List<String> buildSearchTexts(String planTitle, String locationName) {
@@ -510,7 +532,10 @@ public class ClassicPlanImageSyncJob {
         return searchTexts;
     }
 
-    private PlacePhotoCandidate searchCoverPhoto(String searchText, LocationCandidate candidate) {
+    private List<PlacePhotoCandidate> searchPhotoCandidates(String searchText,
+                                                            LocationCandidate candidate,
+                                                            int limit,
+                                                            Set<String> seenPhotoNames) {
         String url = trimTrailingSlash(properties.getGooglePlacesBaseUrl()) + "/v1/places:searchText";
 
         HttpHeaders headers = new HttpHeaders();
@@ -544,9 +569,10 @@ public class ClassicPlanImageSyncJob {
         ResponseEntity<String> response = imageRestTemplate.exchange(url, HttpMethod.POST, entity, String.class);
         Map<String, Object> payload = parseJsonMap(response.getBody(), "google_places_search");
         if (payload == null) {
-            return null;
+            return Collections.emptyList();
         }
 
+        List<PlacePhotoCandidate> matches = new ArrayList<PlacePhotoCandidate>();
         List<Map<String, Object>> places = asMapList(payload.get("places"));
         for (Map<String, Object> place : places) {
             List<Map<String, Object>> photos = asMapList(place.get("photos"));
@@ -554,26 +580,31 @@ public class ClassicPlanImageSyncJob {
                 continue;
             }
 
-            Map<String, Object> photo = photos.get(0);
-            PlacePhotoCandidate photoCandidate = new PlacePhotoCandidate();
-            photoCandidate.placeId = asString(place.get("id"));
-            photoCandidate.placeName = nestedText(place.get("displayName"), "text");
-            photoCandidate.photoName = asString(photo.get("name"));
-            photoCandidate.width = asInt(photo.get("widthPx"));
-            photoCandidate.height = asInt(photo.get("heightPx"));
+            for (Map<String, Object> photo : photos) {
+                PlacePhotoCandidate photoCandidate = new PlacePhotoCandidate();
+                photoCandidate.placeId = asString(place.get("id"));
+                photoCandidate.placeName = nestedText(place.get("displayName"), "text");
+                photoCandidate.photoName = asString(photo.get("name"));
+                photoCandidate.width = asInt(photo.get("widthPx"));
+                photoCandidate.height = asInt(photo.get("heightPx"));
 
-            List<Map<String, Object>> attributions = asMapList(photo.get("authorAttributions"));
-            if (!attributions.isEmpty()) {
-                Map<String, Object> attribution = attributions.get(0);
-                photoCandidate.authorName = asString(attribution.get("displayName"));
-                photoCandidate.authorUri = asString(attribution.get("uri"));
-                photoCandidate.authorPhotoUri = asString(attribution.get("photoUri"));
-            }
-            if (hasText(photoCandidate.photoName)) {
-                return photoCandidate;
+                List<Map<String, Object>> attributions = asMapList(photo.get("authorAttributions"));
+                if (!attributions.isEmpty()) {
+                    Map<String, Object> attribution = attributions.get(0);
+                    photoCandidate.authorName = asString(attribution.get("displayName"));
+                    photoCandidate.authorUri = asString(attribution.get("uri"));
+                    photoCandidate.authorPhotoUri = asString(attribution.get("photoUri"));
+                }
+                if (!hasText(photoCandidate.photoName) || !seenPhotoNames.add(photoCandidate.photoName)) {
+                    continue;
+                }
+                matches.add(photoCandidate);
+                if (matches.size() >= limit) {
+                    return matches;
+                }
             }
         }
-        return null;
+        return matches;
     }
 
     private String fetchPhotoMediaUri(String photoName) {
@@ -589,113 +620,18 @@ public class ClassicPlanImageSyncJob {
         }
     }
 
-    private FoursquarePhotoCandidate searchFoursquarePhoto(String searchText, LocationCandidate candidate) {
-        try {
-            String url = trimTrailingSlash(properties.getFoursquareBaseUrl()) +
-                    "/v3/places/search?query=" + urlEncode(searchText) +
-                    "&ll=" + candidate.latitude + "," + candidate.longitude +
-                    "&radius=" + Math.max(1000, properties.getSearchRadiusMeters()) +
-                    "&limit=" + Math.max(1, properties.getFoursquareSearchLimit());
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.set("Accept", "application/json");
-            headers.set("Authorization", properties.getFoursquareApiKey());
-
-            ResponseEntity<String> response = imageRestTemplate.exchange(
-                    url,
-                    HttpMethod.GET,
-                    new HttpEntity<Object>(headers),
-                    String.class
-            );
-
-            Map<String, Object> payload = parseJsonMap(response.getBody(), "foursquare_place_search");
-            if (payload == null) {
-                return null;
-            }
-
-            List<Map<String, Object>> results = asMapList(payload.get("results"));
-            for (Map<String, Object> result : results) {
-                String fsqId = asString(result.get("fsq_id"));
-                if (!hasText(fsqId)) {
-                    continue;
-                }
-
-                FoursquarePhotoCandidate photoCandidate = fetchFoursquarePlacePhoto(fsqId);
-                if (photoCandidate == null) {
-                    continue;
-                }
-                photoCandidate.placeId = fsqId;
-                photoCandidate.placeName = firstNonBlank(asString(result.get("name")), candidate.name);
-                return photoCandidate;
-            }
-            return null;
-        } catch (Exception e) {
-            throw new IllegalStateException("Failed to search Foursquare place: " + e.getMessage(), e);
-        }
-    }
-
-    private FoursquarePhotoCandidate fetchFoursquarePlacePhoto(String fsqId) {
-        try {
-            String url = trimTrailingSlash(properties.getFoursquareBaseUrl()) +
-                    "/v3/places/" + fsqId + "/photos?limit=1";
-
-            HttpHeaders headers = new HttpHeaders();
-            headers.set("Accept", "application/json");
-            headers.set("Authorization", properties.getFoursquareApiKey());
-
-            ResponseEntity<String> response = imageRestTemplate.exchange(
-                    url,
-                    HttpMethod.GET,
-                    new HttpEntity<Object>(headers),
-                    String.class
-            );
-
-            List<Map<String, Object>> photos = parseJsonList(response.getBody(), "foursquare_place_photos");
-            if (photos.isEmpty()) {
-                return null;
-            }
-
-            Map<String, Object> photo = photos.get(0);
-            String prefix = asString(photo.get("prefix"));
-            String suffix = asString(photo.get("suffix"));
-            if (!hasText(prefix) || !hasText(suffix)) {
-                return null;
-            }
-
-            FoursquarePhotoCandidate candidate = new FoursquarePhotoCandidate();
-            candidate.photoUrl = prefix + "original" + suffix;
-            candidate.width = asNullableInt(photo.get("width"));
-            candidate.height = asNullableInt(photo.get("height"));
-            return candidate;
-        } catch (Exception e) {
-            throw new IllegalStateException("Failed to fetch Foursquare place photos: " + e.getMessage(), e);
-        }
-    }
-
-    private Map<String, Long> saveLocationAssets(String planId,
-                                                 List<ExistingImageRelation> existingRelations,
-                                                 List<DownloadedImage> downloadedImages) {
-        Map<String, ExistingImageRelation> existingByLocation = new LinkedHashMap<String, ExistingImageRelation>();
-        for (ExistingImageRelation relation : existingRelations) {
-            if ("location".equals(relation.relationType) && hasText(relation.locationId)) {
-                existingByLocation.put(relation.locationId, relation);
-            }
-        }
-
-        Map<String, Long> locationAssetIds = new LinkedHashMap<String, Long>();
+    private Map<String, List<Long>> saveLocationAssets(String planId,
+                                                       List<DownloadedImage> downloadedImages) {
+        Map<String, List<Long>> locationAssetIds = new LinkedHashMap<String, List<Long>>();
         for (DownloadedImage downloadedImage : downloadedImages) {
-            ExistingImageRelation existingRelation = existingByLocation.get(downloadedImage.locationId);
-            Long assetId;
-            if (existingRelation == null || existingRelation.assetId == null) {
-                assetId = insertAsset(downloadedImage);
-            } else {
-                assetId = existingRelation.assetId;
-                updateAsset(assetId, downloadedImage);
-                deleteIfReplaced(existingRelation.localPath, downloadedImage.localPath);
-            }
-
+            Long assetId = insertAsset(downloadedImage);
             upsertRelation(planId, assetId, "location", downloadedImage.locationId, downloadedImage.sortOrder);
-            locationAssetIds.put(downloadedImage.locationId, assetId);
+            List<Long> assetIds = locationAssetIds.get(downloadedImage.locationId);
+            if (assetIds == null) {
+                assetIds = new ArrayList<Long>();
+                locationAssetIds.put(downloadedImage.locationId, assetIds);
+            }
+            assetIds.add(assetId);
         }
         return locationAssetIds;
     }
@@ -733,27 +669,237 @@ public class ClassicPlanImageSyncJob {
         return relations;
     }
 
-    private void cleanupStaleLocationRelations(List<ExistingImageRelation> existingRelations,
-                                               Map<String, Long> currentLocationAssetIds) {
+    private Map<String, List<ExistingImageRelation>> buildUsableLocationRelationMap(
+            List<ExistingImageRelation> relations,
+            List<LocationCandidate> candidates) {
+        Map<String, List<ExistingImageRelation>> byLocation = new LinkedHashMap<String, List<ExistingImageRelation>>();
+        for (LocationCandidate candidate : candidates) {
+            List<ExistingImageRelation> locationRelations = findUsableLocationRelations(relations, candidate.id);
+            if (!locationRelations.isEmpty()) {
+                byLocation.put(candidate.id, locationRelations);
+            }
+        }
+        return byLocation;
+    }
+
+    private List<ExistingImageRelation> findUsableLocationRelations(List<ExistingImageRelation> relations, String locationId) {
+        if (!hasText(locationId)) {
+            return Collections.emptyList();
+        }
+        List<ExistingImageRelation> matched = new ArrayList<ExistingImageRelation>();
+        for (ExistingImageRelation relation : relations) {
+            if (!"location".equals(relation.relationType)) {
+                continue;
+            }
+            if (!locationId.equals(relation.locationId)) {
+                continue;
+            }
+            if (isUsableRelation(relation)) {
+                matched.add(relation);
+            }
+        }
+        matched.sort(Comparator.comparingInt(r -> r.sortOrder));
+        return matched;
+    }
+
+    private ExistingImageRelation selectCoverRelation(List<ExistingImageRelation> relations,
+                                                      List<LocationCandidate> candidates,
+                                                      String planId,
+                                                      Map<String, Object> plan) {
+        Map<String, Integer> importanceByLocation = buildCoverImportanceMap(plan, candidates);
+        List<LocationCandidate> availableCandidates = new ArrayList<LocationCandidate>();
+        for (LocationCandidate candidate : candidates) {
+            List<ExistingImageRelation> locationRelations = findUsableLocationRelations(relations, candidate.id);
+            if (locationRelations.isEmpty()) {
+                continue;
+            }
+            availableCandidates.add(candidate);
+        }
+        if (availableCandidates.isEmpty()) {
+            return null;
+        }
+
+        availableCandidates.sort((left, right) -> {
+            int leftScore = importanceByLocation.containsKey(left.id) ? importanceByLocation.get(left.id) : 0;
+            int rightScore = importanceByLocation.containsKey(right.id) ? importanceByLocation.get(right.id) : 0;
+            if (leftScore != rightScore) {
+                return Integer.compare(rightScore, leftScore);
+            }
+            return left.id.compareTo(right.id);
+        });
+
+        int candidatePoolSize = Math.min(3, availableCandidates.size());
+        List<LocationCandidate> candidatePool = new ArrayList<LocationCandidate>(availableCandidates.subList(0, candidatePoolSize));
+
+        int candidateIndex = stableIndex(planId, candidatePool.size());
+        LocationCandidate selectedCandidate = candidatePool.get(candidateIndex);
+        List<ExistingImageRelation> locationRelations = findUsableLocationRelations(relations, selectedCandidate.id);
+        if (locationRelations.isEmpty()) {
+            return null;
+        }
+        int relationIndex = stableIndex(planId + "|" + selectedCandidate.id, locationRelations.size());
+        return locationRelations.get(relationIndex);
+    }
+
+    private boolean hasUsableCoverRelation(List<ExistingImageRelation> relations) {
+        for (ExistingImageRelation relation : relations) {
+            if (!"cover".equals(relation.relationType)) {
+                continue;
+            }
+            if (isUsableRelation(relation)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean isUsableRelation(ExistingImageRelation relation) {
+        return relation != null
+                && relation.assetId != null
+                && hasText(relation.publicUrl)
+                && hasText(relation.localPath)
+                && Files.exists(Paths.get(relation.localPath));
+    }
+
+    private boolean hasCompleteLocationCoverage(List<LocationCandidate> candidates,
+                                                Map<String, List<ExistingImageRelation>> usableRelations,
+                                                int minImagesPerLocation) {
+        if (candidates.isEmpty()) {
+            return false;
+        }
+        for (LocationCandidate candidate : candidates) {
+            if (countUsableRelations(usableRelations.get(candidate.id)) < minImagesPerLocation) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private int countUsableRelations(List<ExistingImageRelation> relations) {
+        return relations == null ? 0 : relations.size();
+    }
+
+    private int nextSortOrder(List<ExistingImageRelation> relations) {
+        if (relations == null || relations.isEmpty()) {
+            return 0;
+        }
+        int max = 0;
+        for (ExistingImageRelation relation : relations) {
+            if (relation != null) {
+                max = Math.max(max, relation.sortOrder);
+            }
+        }
+        return max + 1;
+    }
+
+    private Map<String, List<Long>> buildLocationAssetIdMap(Map<String, List<ExistingImageRelation>> usableRelations,
+                                                            int maxImagesPerLocation) {
+        Map<String, List<Long>> locationAssetIds = new LinkedHashMap<String, List<Long>>();
+        for (Map.Entry<String, List<ExistingImageRelation>> entry : usableRelations.entrySet()) {
+            List<Long> assetIds = new ArrayList<Long>();
+            for (ExistingImageRelation relation : entry.getValue()) {
+                if (relation != null && relation.assetId != null) {
+                    assetIds.add(relation.assetId);
+                }
+                if (assetIds.size() >= maxImagesPerLocation) {
+                    break;
+                }
+            }
+            locationAssetIds.put(entry.getKey(), assetIds);
+        }
+        return locationAssetIds;
+    }
+
+    private void mergeLocationAssetIds(Map<String, List<Long>> target,
+                                       Map<String, List<Long>> additions,
+                                       int maxImagesPerLocation) {
+        for (Map.Entry<String, List<Long>> entry : additions.entrySet()) {
+            List<Long> assetIds = target.get(entry.getKey());
+            if (assetIds == null) {
+                assetIds = new ArrayList<Long>();
+                target.put(entry.getKey(), assetIds);
+            }
+            for (Long assetId : entry.getValue()) {
+                if (assetId == null || assetIds.contains(assetId)) {
+                    continue;
+                }
+                assetIds.add(assetId);
+                if (assetIds.size() >= maxImagesPerLocation) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private int totalAssetCount(Map<String, List<Long>> locationAssetIds) {
+        int total = 0;
+        for (List<Long> assetIds : locationAssetIds.values()) {
+            total += assetIds == null ? 0 : assetIds.size();
+        }
+        return total;
+    }
+
+    private List<LocationCandidate> filterCandidatesNeedingSync(List<LocationCandidate> candidates,
+                                                                Map<String, List<ExistingImageRelation>> usableRelations,
+                                                                int minImagesPerLocation) {
+        List<LocationCandidate> missing = new ArrayList<LocationCandidate>();
+        for (LocationCandidate candidate : candidates) {
+            if (countUsableRelations(usableRelations.get(candidate.id)) < minImagesPerLocation) {
+                missing.add(candidate);
+            }
+        }
+        return missing;
+    }
+
+    private String buildPendingMessage(List<LocationCandidate> pendingCandidates) {
+        if (pendingCandidates == null || pendingCandidates.isEmpty()) {
+            return "Pending classic plan images";
+        }
+        List<String> names = new ArrayList<String>();
+        for (LocationCandidate candidate : pendingCandidates) {
+            if (hasText(candidate.name)) {
+                names.add(candidate.name.trim());
+            }
+            if (names.size() >= 3) {
+                break;
+            }
+        }
+        String suffix = pendingCandidates.size() > names.size() ? " +" + (pendingCandidates.size() - names.size()) : "";
+        return "Pending images for: " + String.join(", ", names) + suffix;
+    }
+
+    private void cleanupStaleLocationRelations(String planId,
+                                               List<ExistingImageRelation> existingRelations,
+                                               Map<String, List<Long>> currentLocationAssetIds,
+                                               List<LocationCandidate> candidates,
+                                               Map<String, Object> plan) {
+        Map<String, Boolean> validLocationIds = new LinkedHashMap<String, Boolean>();
+        for (LocationCandidate candidate : candidates) {
+            validLocationIds.put(candidate.id, Boolean.TRUE);
+        }
+
         for (ExistingImageRelation relation : existingRelations) {
             if (!"location".equals(relation.relationType)) {
                 continue;
             }
-            if (currentLocationAssetIds.containsKey(relation.locationId)) {
+            if (!validLocationIds.containsKey(relation.locationId)) {
+                deleteRelationAndAsset(relation);
                 continue;
             }
-            if (relation.relationId != null) {
-                jdbcTemplate.update(SQL_DELETE_RELATION, relation.relationId);
+            List<Long> keepAssetIds = currentLocationAssetIds.get(relation.locationId);
+            if (keepAssetIds != null && relation.assetId != null && keepAssetIds.contains(relation.assetId)
+                    && isUsableRelation(relation)) {
+                continue;
             }
-            deleteIfOrphan(relation.assetId, relation.localPath);
+            deleteRelationAndAsset(relation);
         }
 
+        ExistingImageRelation selectedCover = selectCoverRelation(loadExistingImageRelations(planId), candidates, planId, plan);
         for (ExistingImageRelation relation : existingRelations) {
             if (!"cover".equals(relation.relationType)) {
                 continue;
             }
-            Long currentCoverAssetId = currentLocationAssetIds.isEmpty() ? null :
-                    currentLocationAssetIds.values().iterator().next();
+            Long currentCoverAssetId = selectedCover == null ? null : selectedCover.assetId;
             if (relation.assetId != null && !relation.assetId.equals(currentCoverAssetId)) {
                 deleteIfOrphan(relation.assetId, relation.localPath);
             }
@@ -768,7 +914,17 @@ public class ClassicPlanImageSyncJob {
             return ps;
         }, keyHolder);
 
-        Number key = keyHolder.getKey();
+        Map<String, Object> keys = keyHolder.getKeys();
+        Number key = null;
+        if (keys != null && !keys.isEmpty()) {
+            Object idValue = keys.get("id");
+            if (!(idValue instanceof Number) && !keys.values().isEmpty()) {
+                idValue = keys.values().iterator().next();
+            }
+            if (idValue instanceof Number) {
+                key = (Number) idValue;
+            }
+        }
         if (key == null) {
             throw new IllegalStateException("Failed to insert classic plan image asset");
         }
@@ -824,7 +980,22 @@ public class ClassicPlanImageSyncJob {
             throw new IllegalArgumentException("updatedPlan is null");
         }
         updatedPlan.put("coverImage", publicUrl);
-        jdbcTemplate.update(SQL_UPDATE_CLASSIC_PLAN_CONTENT, publicUrl, writeJson(updatedPlan), planId);
+        int updated = jdbcTemplate.update(SQL_UPDATE_CLASSIC_PLAN_CONTENT, publicUrl, writeJson(updatedPlan), planId);
+        if (updated > 0) {
+            invalidateClassicPlanCache(planId);
+        }
+    }
+
+    private void invalidateClassicPlanCache(String planId) {
+        try {
+            redisTemplate.delete(DETAIL_KEY_PREFIX + planId);
+            Set<String> pageKeys = redisTemplate.keys(PAGE_KEY_PATTERN);
+            if (pageKeys != null && !pageKeys.isEmpty()) {
+                redisTemplate.delete(pageKeys);
+            }
+        } catch (Exception e) {
+            log.warn("Failed to invalidate classic plan cache for planId={}: {}", planId, e.getMessage());
+        }
     }
 
     private void markSuccess(String planId, String requestHash, Instant now) {
@@ -846,7 +1017,10 @@ public class ClassicPlanImageSyncJob {
         return hasText(publicUrl) && hasText(localPath) && Files.exists(Paths.get(localPath));
     }
 
-    private boolean isRetryAllowed(Object nextRetryAt, Instant now) {
+    private boolean isRetryAllowed(Object nextRetryAt, Instant now, boolean coverReady, boolean hashMatched) {
+        if (!coverReady || !hashMatched) {
+            return true;
+        }
         if (nextRetryAt == null) {
             return true;
         }
@@ -882,7 +1056,8 @@ public class ClassicPlanImageSyncJob {
             candidate.longitude = longitude;
             candidates.add(candidate);
 
-            if (candidates.size() >= Math.max(1, properties.getMaxCandidateLocationsPerPlan())) {
+            int maxCandidates = properties.getMaxCandidateLocationsPerPlan();
+            if (maxCandidates > 0 && candidates.size() >= maxCandidates) {
                 break;
             }
         }
@@ -895,7 +1070,7 @@ public class ClassicPlanImageSyncJob {
             return null;
         }
         List<String> tokens = new ArrayList<String>();
-        tokens.add("v2");
+        tokens.add("v3");
         for (LocationCandidate candidate : candidates) {
             tokens.add(candidate.id + "|" + candidate.name + "|" + candidate.latitude + "|" + candidate.longitude);
         }
@@ -958,33 +1133,35 @@ public class ClassicPlanImageSyncJob {
         Map<String, Object> targetPlan = plan == null ? new LinkedHashMap<String, Object>() : plan;
         List<Map<String, Object>> galleryImages = new ArrayList<Map<String, Object>>();
         Map<String, List<Map<String, Object>>> locationImages = new LinkedHashMap<String, List<Map<String, Object>>>();
+        Map<String, ExistingImageRelation> representativeByLocation = buildRepresentativeLocationRelations(relations);
 
         String coverUrl = null;
         for (ExistingImageRelation relation : relations) {
             if (!hasText(relation.publicUrl)) {
                 continue;
             }
-            Map<String, Object> image = toPlanImageMap(relation);
             if ("cover".equals(relation.relationType)) {
                 coverUrl = relation.publicUrl;
-                continue;
-            }
-            galleryImages.add(image);
-            if (hasText(relation.locationId)) {
-                List<Map<String, Object>> images = locationImages.get(relation.locationId);
-                if (images == null) {
-                    images = new ArrayList<Map<String, Object>>();
-                    locationImages.put(relation.locationId, images);
-                }
-                images.add(image);
             }
         }
 
         List<Map<String, Object>> locations = asMapList(targetPlan.get("locations"));
         for (Map<String, Object> location : locations) {
             String locationId = asString(location.get("id"));
-            List<Map<String, Object>> images = locationImages.get(locationId);
-            location.put("images", images == null ? new ArrayList<Map<String, Object>>() : images);
+            ExistingImageRelation representative = representativeByLocation.get(locationId);
+            if (representative == null) {
+                location.put("images", new ArrayList<Map<String, Object>>());
+                continue;
+            }
+
+            Map<String, Object> image = toPlanImageMap(representative);
+            List<Map<String, Object>> images = new ArrayList<Map<String, Object>>();
+            images.add(image);
+            galleryImages.add(image);
+            List<Map<String, Object>> locationLevelImages = new ArrayList<Map<String, Object>>();
+            locationLevelImages.add(image);
+            locationImages.put(locationId, locationLevelImages);
+            location.put("images", images);
         }
         targetPlan.put("locations", locations);
         targetPlan.put("galleryImages", galleryImages);
@@ -993,6 +1170,42 @@ public class ClassicPlanImageSyncJob {
             targetPlan.put("coverImage", coverUrl);
         }
         return targetPlan;
+    }
+
+    private Map<String, ExistingImageRelation> buildRepresentativeLocationRelations(
+            List<ExistingImageRelation> relations) {
+        Map<String, ExistingImageRelation> result = new LinkedHashMap<String, ExistingImageRelation>();
+        if (relations == null || relations.isEmpty()) {
+            return result;
+        }
+
+        for (ExistingImageRelation relation : relations) {
+            if (relation == null) {
+                continue;
+            }
+            if (!"location".equals(relation.relationType)) {
+                continue;
+            }
+            if (!hasText(relation.locationId) || !isUsableRelation(relation)) {
+                continue;
+            }
+
+            ExistingImageRelation existing = result.get(relation.locationId);
+            if (existing == null || relation.sortOrder < existing.sortOrder) {
+                result.put(relation.locationId, relation);
+            }
+        }
+        return result;
+    }
+
+    private void deleteRelationAndAsset(ExistingImageRelation relation) {
+        if (relation == null) {
+            return;
+        }
+        if (relation.relationId != null) {
+            jdbcTemplate.update(SQL_DELETE_RELATION, relation.relationId);
+        }
+        deleteIfOrphan(relation.assetId, relation.localPath);
     }
 
     private Map<String, Object> toPlanImageMap(ExistingImageRelation relation) {
@@ -1009,6 +1222,72 @@ public class ClassicPlanImageSyncJob {
         image.put("authorUri", relation.authorUri);
         image.put("authorPhotoUri", relation.authorPhotoUri);
         return image;
+    }
+
+    private Map<String, Integer> buildCoverImportanceMap(Map<String, Object> plan,
+                                                         List<LocationCandidate> candidates) {
+        Map<String, Integer> scores = new LinkedHashMap<String, Integer>();
+        for (int i = 0; i < candidates.size(); i++) {
+            LocationCandidate candidate = candidates.get(i);
+            scores.put(candidate.id, Math.max(0, candidates.size() - i));
+        }
+
+        List<Map<String, Object>> dailyItineraries = asMapList(plan == null ? null : plan.get("dailyItineraries"));
+        for (Map<String, Object> day : dailyItineraries) {
+            List<String> locationIds = asStringList(day.get("locationIds"));
+            for (int i = 0; i < locationIds.size(); i++) {
+                String locationId = locationIds.get(i);
+                Integer current = scores.get(locationId);
+                if (current == null) {
+                    continue;
+                }
+                scores.put(locationId, current + (i == 0 ? 6 : 3));
+            }
+        }
+
+        List<Map<String, Object>> routes = asMapList(plan == null ? null : plan.get("routes"));
+        for (Map<String, Object> route : routes) {
+            addScore(scores, asString(route.get("fromLocationId")), 2);
+            addScore(scores, asString(route.get("toLocationId")), 2);
+        }
+        return scores;
+    }
+
+    private void addScore(Map<String, Integer> scores, String locationId, int delta) {
+        if (!hasText(locationId) || !scores.containsKey(locationId)) {
+            return;
+        }
+        scores.put(locationId, scores.get(locationId) + delta);
+    }
+
+    private List<String> asStringList(Object value) {
+        if (!(value instanceof List)) {
+            return Collections.emptyList();
+        }
+        List<?> rawList = (List<?>) value;
+        List<String> items = new ArrayList<String>();
+        for (Object item : rawList) {
+            if (item != null) {
+                items.add(String.valueOf(item));
+            }
+        }
+        return items;
+    }
+
+    private int stableIndex(String seed, int size) {
+        if (size <= 1) {
+            return 0;
+        }
+        String safeSeed = hasText(seed) ? seed : "default";
+        byte[] digest = sha256Bytes(safeSeed.getBytes(StandardCharsets.UTF_8));
+        int value = ((digest[0] & 0xff) << 24)
+                | ((digest[1] & 0xff) << 16)
+                | ((digest[2] & 0xff) << 8)
+                | (digest[3] & 0xff);
+        if (value == Integer.MIN_VALUE) {
+            value = 0;
+        }
+        return Math.abs(value) % size;
     }
 
     private void deleteIfOrphan(Long assetId, String localPath) {
@@ -1033,14 +1312,15 @@ public class ClassicPlanImageSyncJob {
         return Paths.get(properties.getDownloadRootDir()).resolve(relativePath).normalize();
     }
 
-    private String buildRelativePath(String planId, String locationId, String fileExt) {
+    private String buildRelativePath(String planId, String locationId, int sortOrder, String fileExt) {
         String safePlanId = sanitizePathSegment(planId);
         String safeLocationId = sanitizePathSegment(locationId);
+        String suffix = "_" + Math.max(0, sortOrder);
         String relativeDir = trimSlashes(properties.getRelativeDir());
         if (!hasText(relativeDir)) {
-            return safePlanId + "/location_" + safeLocationId + "." + fileExt;
+            return safePlanId + "/location_" + safeLocationId + suffix + "." + fileExt;
         }
-        return relativeDir + "/" + safePlanId + "/location_" + safeLocationId + "." + fileExt;
+        return relativeDir + "/" + safePlanId + "/location_" + safeLocationId + suffix + "." + fileExt;
     }
 
     private String buildPublicUrl(String relativePath) {
@@ -1161,20 +1441,8 @@ public class ClassicPlanImageSyncJob {
 
     private String resolveProvider() {
         String configured = asString(properties.getProvider());
-        if (hasText(configured)) {
-            String normalized = configured.trim().toLowerCase(Locale.ROOT);
-            if (PROVIDER_FOURSQUARE.equals(normalized) && hasText(properties.getFoursquareApiKey())) {
-                return PROVIDER_FOURSQUARE;
-            }
-            if (PROVIDER_GOOGLE.equals(normalized) && hasText(properties.getGoogleApiKey())) {
-                return PROVIDER_GOOGLE;
-            }
-            if (!PROVIDER_AUTO.equals(normalized)) {
-                return null;
-            }
-        }
-        if (hasText(properties.getFoursquareApiKey())) {
-            return PROVIDER_FOURSQUARE;
+        if (hasText(configured) && !PROVIDER_GOOGLE.equals(configured.trim().toLowerCase(Locale.ROOT))) {
+            log.warn("Unsupported classic plan image provider configured: {}. Only google is supported.", configured);
         }
         if (hasText(properties.getGoogleApiKey())) {
             return PROVIDER_GOOGLE;
@@ -1267,13 +1535,21 @@ public class ClassicPlanImageSyncJob {
 
     private String sha256Hex(byte[] data) {
         try {
-            MessageDigest messageDigest = MessageDigest.getInstance("SHA-256");
-            byte[] digest = messageDigest.digest(data);
+            byte[] digest = sha256Bytes(data);
             StringBuilder sb = new StringBuilder();
             for (byte b : digest) {
                 sb.append(String.format("%02x", b));
             }
             return sb.toString();
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to build SHA-256", e);
+        }
+    }
+
+    private byte[] sha256Bytes(byte[] data) {
+        try {
+            MessageDigest messageDigest = MessageDigest.getInstance("SHA-256");
+            return messageDigest.digest(data);
         } catch (Exception e) {
             throw new IllegalStateException("Failed to build SHA-256", e);
         }
@@ -1295,14 +1571,6 @@ public class ClassicPlanImageSyncJob {
         private String authorName = "";
         private String authorUri = "";
         private String authorPhotoUri = "";
-    }
-
-    private static class FoursquarePhotoCandidate {
-        private String placeId;
-        private String placeName;
-        private String photoUrl;
-        private Integer width;
-        private Integer height;
     }
 
     private static class DownloadedImage {

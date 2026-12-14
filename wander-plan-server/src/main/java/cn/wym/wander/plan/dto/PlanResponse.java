@@ -6,8 +6,11 @@ import java.util.List;
 
 @Data
 public class PlanResponse {
+    private String routeType;
     /** Route revision fingerprint for client-side incremental rendering. */
     private String routeRevision;
+    /** Encoded polyline for the full ordered route overview. */
+    private String overviewGeometry;
     private List<String> order;
     /** Stable ids aligned with {@link #order}. */
     private List<String> orderedPlaceIds;

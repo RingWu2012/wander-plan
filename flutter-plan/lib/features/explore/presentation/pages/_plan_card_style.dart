@@ -106,7 +106,7 @@ String? resolvePreferredClassicPlanCover({
     sourceBoost: 6,
   );
 
-  for (final image in plan.galleryImages) {
+  for (final image in classicPlanRepresentativeImages(plan)) {
     addCandidate(
       image.url,
       title: image.title,
@@ -115,29 +115,30 @@ String? resolvePreferredClassicPlanCover({
     );
   }
 
-  plan.locationImages.forEach((locationId, images) {
+  final representativeByLocationId = classicPlanRepresentativeImagesByLocation(
+    plan,
+  );
+  representativeByLocationId.forEach((locationId, image) {
     final locationName = locationNameById[locationId];
-    for (final image in images) {
-      addCandidate(
-        image.url,
-        title: image.title,
-        relationType: image.relationType,
-        context: locationName,
-        sourceBoost: 5,
-      );
-    }
+    addCandidate(
+      image.url,
+      title: image.title,
+      relationType: image.relationType,
+      context: locationName,
+      sourceBoost: 5,
+    );
   });
 
   for (final location in plan.locations) {
-    for (final image in location.images) {
-      addCandidate(
-        image.url,
-        title: image.title,
-        relationType: image.relationType,
-        context: location.name,
-        sourceBoost: 4,
-      );
-    }
+    final image = representativeByLocationId[location.id];
+    if (image == null) continue;
+    addCandidate(
+      image.url,
+      title: image.title,
+      relationType: image.relationType,
+      context: location.name,
+      sourceBoost: 4,
+    );
   }
 
   if (candidates.isEmpty) {
@@ -162,6 +163,99 @@ String? resolvePreferredClassicPlanCover({
       return left.order.compareTo(right.order);
     });
   return ranked.first.url;
+}
+
+Map<String, PlanImage> classicPlanRepresentativeImagesByLocation(
+  TravelPlan plan,
+) {
+  final result = <String, PlanImage>{};
+
+  void putIfBetter(
+    String locationId,
+    PlanImage image, {
+    required int sourceBoost,
+  }) {
+    final rawLocationId = locationId.trim();
+    if (rawLocationId.isEmpty) return;
+    final url = resolveClassicPlanCoverUrl(image.url);
+    if (url == null || url.trim().isEmpty) return;
+
+    final next = PlanImage(
+      id: image.id,
+      url: url,
+      relationType: image.relationType,
+      locationId: rawLocationId,
+      title: image.title,
+      mimeType: image.mimeType,
+      width: image.width,
+      height: image.height,
+      authorName: image.authorName,
+      authorUri: image.authorUri,
+      authorPhotoUri: image.authorPhotoUri,
+    );
+    final existing = result[rawLocationId];
+    if (existing == null) {
+      result[rawLocationId] = next;
+      return;
+    }
+    final nextScore = _scoreClassicCoverCandidate(
+      _candidateFromImage(
+        image: next,
+        context: rawLocationId,
+        sourceBoost: sourceBoost,
+        order: 0,
+      ),
+    );
+    final existingScore = _scoreClassicCoverCandidate(
+      _candidateFromImage(
+        image: existing,
+        context: rawLocationId,
+        sourceBoost: sourceBoost,
+        order: 0,
+      ),
+    );
+    if (nextScore > existingScore) {
+      result[rawLocationId] = next;
+    }
+  }
+
+  plan.locationImages.forEach((locationId, images) {
+    for (final image in images) {
+      putIfBetter(locationId, image, sourceBoost: 5);
+    }
+  });
+
+  for (final location in plan.locations) {
+    for (final image in location.images) {
+      putIfBetter(location.id, image, sourceBoost: 4);
+    }
+  }
+
+  return result;
+}
+
+List<PlanImage> classicPlanRepresentativeImages(TravelPlan plan) {
+  final representativeByLocation = classicPlanRepresentativeImagesByLocation(
+    plan,
+  );
+  final dedupedByUrl = <String, PlanImage>{};
+
+  for (final image in plan.galleryImages) {
+    final resolvedUrl = resolveClassicPlanCoverUrl(image.url);
+    if (resolvedUrl == null || resolvedUrl.trim().isEmpty) continue;
+    dedupedByUrl.putIfAbsent(
+      resolvedUrl,
+      () => image.copyWith(url: resolvedUrl),
+    );
+  }
+
+  for (final location in plan.locations) {
+    final image = representativeByLocation[location.id];
+    if (image == null) continue;
+    dedupedByUrl.putIfAbsent(image.url, () => image);
+  }
+
+  return dedupedByUrl.values.toList(growable: false);
 }
 
 String? resolveClassicPlanCoverUrl(String? coverImage, {String? fallback}) {
@@ -381,6 +475,25 @@ class _ClassicCoverCandidate {
   final String? relationType;
   final int sourceBoost;
   final int order;
+}
+
+_ClassicCoverCandidate _candidateFromImage({
+  required PlanImage image,
+  required String context,
+  required int sourceBoost,
+  required int order,
+}) {
+  return _ClassicCoverCandidate(
+    url: image.url,
+    text: [
+      if (image.title != null && image.title!.trim().isNotEmpty)
+        image.title!.trim(),
+      context,
+    ].join(' '),
+    relationType: image.relationType,
+    sourceBoost: sourceBoost,
+    order: order,
+  );
 }
 
 String effectiveRouteType(TravelPlan plan) {

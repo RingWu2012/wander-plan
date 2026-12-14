@@ -10,6 +10,7 @@ import cn.wym.wander.plan.dto.classic.TravelPlanDetail;
 import cn.wym.wander.plan.entity.ClassicPlan;
 import cn.wym.wander.plan.exception.BusinessException;
 import cn.wym.wander.plan.mapper.ClassicPlanMapper;
+import cn.wym.wander.plan.support.RouteTypeSupport;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -22,8 +23,10 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestTemplate;
 
+import java.text.Normalizer;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -32,8 +35,10 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -41,6 +46,13 @@ public class ClassicPlanGenerateService {
 
     private static final String CACHE_DETAIL_PREFIX = "classic_plan:detail:";
     private static final String CACHE_PAGE_PATTERN  = "classic_plan:page:*";
+    private static final String CACHE_SEARCH_PATTERN = "classic_plan:search:*";
+    private static final int SHORT_ID_LENGTH = 8;
+    private static final int MAX_REGION_CODE_LENGTH = 40;
+    private static final Pattern REGION_SEPARATOR_PATTERN = Pattern.compile("[\\s\\-./,，、；;:：·()（）\\[\\]【】{}]+");
+    private static final Pattern INVALID_REGION_CHAR_PATTERN =
+            Pattern.compile("[^\\p{IsAlphabetic}\\p{IsDigit}\\p{IsIdeographic}_]+");
+    private static final Pattern MULTI_UNDERSCORE_PATTERN = Pattern.compile("_+");
 
     private final ClassicPlanMapper classicPlanMapper;
     private final RedisTemplate<String, Object> redisTemplate;
@@ -88,21 +100,23 @@ public class ClassicPlanGenerateService {
         // 4. 构建 ClassicPlanVO
         String now = OffsetDateTime.now(ZoneOffset.UTC)
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'"));
-        String planId = "tp_" + shortUuid();
-        String cpId   = "cp_" + shortUuid();
+        GeneratedIds generatedIds = buildGeneratedIds(request.getPlace(), request.getDays());
+        String planId = generatedIds.planId;
+        String cpId = generatedIds.classicPlanId;
 
         TravelPlanDetail planDetail = new TravelPlanDetail();
         planDetail.setId(planId);
         planDetail.setTitle(llmPlan.getTitle());
         planDetail.setUserId("system");
-        planDetail.setTravelMode(request.getTravelMode());
-        planDetail.setCoverImage("");
-        planDetail.setCreatedAt(now);
-        planDetail.setUpdatedAt(now);
         planDetail.setLocations(llmPlan.getLocations() != null ? llmPlan.getLocations() : new ArrayList<>());
         planDetail.setRoutes(llmPlan.getRoutes() != null ? llmPlan.getRoutes() : new ArrayList<>());
         planDetail.setDailyItineraries(llmPlan.getDailyItineraries() != null
                 ? llmPlan.getDailyItineraries() : new ArrayList<>());
+        planDetail.setRouteType(RouteTypeSupport.inferClassic(planDetail));
+        planDetail.setTravelMode(request.getTravelMode());
+        planDetail.setCoverImage("");
+        planDetail.setCreatedAt(now);
+        planDetail.setUpdatedAt(now);
 
         ClassicPlanVO vo = new ClassicPlanVO();
         vo.setId(cpId);
@@ -134,10 +148,11 @@ public class ClassicPlanGenerateService {
         classicPlanMapper.insert(entity);
         log.info("Saved classic plan id={} title={}", cpId, vo.getTitle());
 
-        // 6. 缓存详情；同时清除列表页缓存（避免旧分页缓存）
+        // 6. 缓存详情；同时清除列表页和搜索缓存（避免旧缓存）
         Duration ttl = Duration.ofSeconds(planProperties.getCache().getTtlSeconds());
         redisTemplate.opsForValue().set(CACHE_DETAIL_PREFIX + cpId, vo, ttl);
         evictPageCache();
+        evictSearchCache();
 
         return vo;
     }
@@ -271,12 +286,80 @@ public class ClassicPlanGenerateService {
         }
     }
 
+    private void evictSearchCache() {
+        try {
+            java.util.Set<String> keys = redisTemplate.keys(CACHE_SEARCH_PATTERN);
+            if (keys != null && !keys.isEmpty()) {
+                redisTemplate.delete(keys);
+                log.debug("Evicted {} classic plan search cache entries", keys.size());
+            }
+        } catch (Exception e) {
+            log.warn("Failed to evict search cache: {}", e.getMessage());
+        }
+    }
+
     // -----------------------------------------------------------------------
     // Helpers
     // -----------------------------------------------------------------------
 
-    private static String shortUuid() {
-        return UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    private GeneratedIds buildGeneratedIds(String place, int days) {
+        String regionCode = buildRegionCode(place);
+        for (int i = 0; i < 5; i++) {
+            String shortId = shortUuid(SHORT_ID_LENGTH);
+            String classicPlanId = buildPlanId("cp", regionCode, days, shortId);
+            if (classicPlanMapper.selectById(classicPlanId) != null) {
+                continue;
+            }
+            return new GeneratedIds(classicPlanId, buildPlanId("tp", regionCode, days, shortId));
+        }
+        throw new BusinessException(500, "Failed to allocate a unique classic plan id");
+    }
+
+    private String buildPlanId(String prefix, String regionCode, int days, String shortId) {
+        return prefix + "_" + regionCode + "_" + days + "d_" + shortId;
+    }
+
+    private String buildRegionCode(String place) {
+        String normalized = Normalizer.normalize(place == null ? "" : place, Normalizer.Form.NFKC)
+                .trim()
+                .toLowerCase(Locale.ROOT);
+        normalized = REGION_SEPARATOR_PATTERN.matcher(normalized).replaceAll("_");
+        normalized = INVALID_REGION_CHAR_PATTERN.matcher(normalized).replaceAll("");
+        normalized = MULTI_UNDERSCORE_PATTERN.matcher(normalized).replaceAll("_");
+        normalized = trimUnderscores(normalized);
+        if (!StringUtils.hasText(normalized)) {
+            return "region";
+        }
+        return normalized.length() <= MAX_REGION_CODE_LENGTH
+                ? normalized
+                : trimUnderscores(normalized.substring(0, MAX_REGION_CODE_LENGTH));
+    }
+
+    private String trimUnderscores(String value) {
+        int start = 0;
+        int end = value.length();
+        while (start < end && value.charAt(start) == '_') {
+            start++;
+        }
+        while (end > start && value.charAt(end - 1) == '_') {
+            end--;
+        }
+        return value.substring(start, end);
+    }
+
+    private static String shortUuid(int length) {
+        String value = UUID.randomUUID().toString().replace("-", "");
+        return value.substring(0, Math.min(length, value.length()));
+    }
+
+    private static final class GeneratedIds {
+        private final String classicPlanId;
+        private final String planId;
+
+        private GeneratedIds(String classicPlanId, String planId) {
+            this.classicPlanId = classicPlanId;
+            this.planId = planId;
+        }
     }
 
     // -----------------------------------------------------------------------

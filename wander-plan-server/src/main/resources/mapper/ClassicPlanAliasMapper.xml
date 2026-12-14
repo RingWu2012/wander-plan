@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.wym.wander.plan.mapper.ClassicPlanAliasMapper">
+
+    <resultMap id="BaseResultMap" type="cn.wym.wander.plan.entity.ClassicPlanAlias">
+        <id column="id" property="id" jdbcType="BIGINT"/>
+        <result column="alias" property="alias" jdbcType="VARCHAR"/>
+        <result column="normalized_alias" property="normalizedAlias" jdbcType="VARCHAR"/>
+        <result column="keywords_text" property="keywordsText" jdbcType="VARCHAR"/>
+        <result column="enabled" property="enabled" jdbcType="BOOLEAN"/>
+        <result column="priority" property="priority" jdbcType="INTEGER"/>
+        <result column="note" property="note" jdbcType="VARCHAR"/>
+        <result column="created_at" property="createdAt" jdbcType="TIMESTAMP"/>
+        <result column="updated_at" property="updatedAt" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, alias, normalized_alias, keywords_text, enabled, priority, note, created_at, updated_at
+    </sql>
+
+    <select id="count" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM t_classic_plan_alias
+        <where>
+            <if test="keyword != null and keyword != ''">
+                alias ILIKE '%' || #{keyword} || '%'
+                OR keywords_text ILIKE '%' || #{keyword} || '%'
+                OR note ILIKE '%' || #{keyword} || '%'
+            </if>
+        </where>
+    </select>
+
+    <select id="selectPage" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_classic_plan_alias
+        <where>
+            <if test="keyword != null and keyword != ''">
+                alias ILIKE '%' || #{keyword} || '%'
+                OR keywords_text ILIKE '%' || #{keyword} || '%'
+                OR note ILIKE '%' || #{keyword} || '%'
+            </if>
+        </where>
+        ORDER BY enabled DESC, priority DESC, updated_at DESC, id DESC
+        LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="selectAllEnabled" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_classic_plan_alias
+        WHERE enabled = TRUE
+        ORDER BY priority DESC, updated_at DESC, id DESC
+    </select>
+
+    <select id="selectById" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_classic_plan_alias
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectByNormalizedAlias" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_classic_plan_alias
+        WHERE normalized_alias = #{normalizedAlias}
+    </select>
+
+    <insert id="insert" parameterType="cn.wym.wander.plan.entity.ClassicPlanAlias"
+            useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO t_classic_plan_alias (
+            alias, normalized_alias, keywords_text, enabled, priority, note, created_at, updated_at
+        ) VALUES (
+            #{alias},
+            #{normalizedAlias},
+            #{keywordsText},
+            #{enabled},
+            #{priority},
+            #{note},
+            NOW(),
+            NOW()
+        )
+    </insert>
+
+    <update id="update" parameterType="cn.wym.wander.plan.entity.ClassicPlanAlias">
+        UPDATE t_classic_plan_alias
+        SET alias = #{alias},
+            normalized_alias = #{normalizedAlias},
+            keywords_text = #{keywordsText},
+            enabled = #{enabled},
+            priority = #{priority},
+            note = #{note},
+            updated_at = NOW()
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById">
+        DELETE FROM t_classic_plan_alias
+        WHERE id = #{id}
+    </delete>
+
+</mapper>

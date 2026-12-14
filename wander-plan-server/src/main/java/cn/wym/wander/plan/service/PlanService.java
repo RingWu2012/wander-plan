@@ -15,7 +15,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -24,10 +23,8 @@ import org.springframework.web.client.RestTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -35,13 +32,10 @@ import java.util.Map;
 @Slf4j
 @Service
 public class PlanService {
-    private static final String GEOMETRY_CACHE_PREFIX = "route_geometry:v1:";
-
     private final PlanProperties properties;
     private final ObjectMapper objectMapper;
     private final RestTemplate vroomTemplate;
     private final RestTemplate valhallaTemplate;
-    private final RedisTemplate<String, Object> redisTemplate;
     private final PlanHandler planChain;
 
     @Autowired
@@ -49,13 +43,11 @@ public class PlanService {
                        ObjectMapper objectMapper,
                        @Qualifier("vroomTemplate") RestTemplate vroomTemplate,
                        @Qualifier("valhallaTemplate") RestTemplate valhallaTemplate,
-                       RedisTemplate<String, Object> redisTemplate,
                        @Qualifier("planChain") PlanHandler planChain) {
         this.properties = properties;
         this.objectMapper = objectMapper;
         this.vroomTemplate = vroomTemplate;
         this.valhallaTemplate = valhallaTemplate;
-        this.redisTemplate = redisTemplate;
         this.planChain = planChain;
     }
 
@@ -205,7 +197,6 @@ public class PlanService {
 
     private List<RouteSegment> buildRouteSegments(List<StopNode> stops) {
         List<RouteSegment> segments = new ArrayList<>();
-        Map<String, String> geometryCache = new HashMap<>();
         for (int i = 0; i < stops.size() - 1; i++) {
             StopNode from = stops.get(i);
             StopNode to = stops.get(i + 1);
@@ -221,7 +212,7 @@ public class PlanService {
             segment.setTo(to.place);
             segment.setDuration(round2(toHours(driveSeconds)));
             segment.setDistance(round2(toKilometers(driveMeters)));
-            segment.setGeometry(resolveSegmentGeometry(from, to, geometryCache));
+            segment.setGeometry(resolveSegmentGeometry(from, to));
             segment.setGeometryHash(hashGeometry(segment.getGeometry()));
             segments.add(segment);
         }
@@ -329,8 +320,7 @@ public class PlanService {
         if (coordinate == null) {
             return name;
         }
-        return name + "@"
-                + round6(coordinate.getLon()) + ","
+        return name + "@" + round6(coordinate.getLon()) + ","
                 + round6(coordinate.getLat());
     }
 
@@ -392,34 +382,13 @@ public class PlanService {
         return null;
     }
 
-    private String resolveSegmentGeometry(StopNode from, StopNode to, Map<String, String> geometryCache) {
+    private String resolveSegmentGeometry(StopNode from, StopNode to) {
         if (from.coordinate == null || to.coordinate == null) {
             return null;
         }
 
-        String segmentKey = buildGeometrySegmentKey(from.coordinate, to.coordinate);
-        if (geometryCache.containsKey(segmentKey)) {
-            return geometryCache.get(segmentKey);
-        }
-
-        String redisKey = GEOMETRY_CACHE_PREFIX + segmentKey;
-        Object redisCached = redisTemplate.opsForValue().get(redisKey);
-        if (redisCached != null) {
-            String cachedGeometry = String.valueOf(redisCached);
-            geometryCache.put(segmentKey, cachedGeometry);
-            log.debug("Geometry cache hit, key={}", redisKey);
-            redisTemplate.expire(redisKey, resolveGeometryTtl());
-            return cachedGeometry;
-        }
-
         String geometry = fetchRouteGeometryByValhalla(from.coordinate, to.coordinate);
-        if (hasText(geometry)) {
-            redisTemplate.opsForValue().set(redisKey, geometry, resolveGeometryTtl());
-        } else {
-            geometry = encodeStraightLine(from.coordinate, to.coordinate);
-        }
-        geometryCache.put(segmentKey, geometry);
-        return geometry;
+        return hasText(geometry) ? geometry : encodeStraightLine(from.coordinate, to.coordinate);
     }
 
     @SuppressWarnings("unchecked")
@@ -485,27 +454,6 @@ public class PlanService {
         return PolylineUtil.encode(points);
     }
 
-    private double round6(double value) {
-        return Math.round(value * 1_000_000D) / 1_000_000D;
-    }
-
-    private String buildGeometrySegmentKey(Coordinate from, Coordinate to) {
-        return properties.getValhalla().getCosting()
-                + ":"
-                + round6(from.getLon()) + "," + round6(from.getLat())
-                + "->"
-                + round6(to.getLon()) + "," + round6(to.getLat());
-    }
-
-    private Duration resolveGeometryTtl() {
-        int configured = properties.getCache().getGeometryTtlSeconds();
-        if (configured > 0) {
-            return Duration.ofSeconds(configured);
-        }
-        int fallback = properties.getCache().getTtlSeconds();
-        return Duration.ofSeconds(fallback > 0 ? fallback : 300);
-    }
-
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> asMapList(Object raw) {
         if (!(raw instanceof List)) {
@@ -552,6 +500,10 @@ public class PlanService {
 
     private double round2(double value) {
         return Math.round(value * 100D) / 100D;
+    }
+
+    private double round6(double value) {
+        return Math.round(value * 1_000_000D) / 1_000_000D;
     }
 
     private String hashGeometry(String geometry) {

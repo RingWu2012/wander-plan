@@ -48,6 +48,30 @@ class ClassicPlanApiService {
     }
   }
 
+  /// 搜索经典计划
+  Future<PageResponse<ClassicPlan>> searchClassicPlans({
+    required String keyword,
+    int page = 1,
+    int pageSize = 10,
+  }) async {
+    try {
+      final response = await _dio.get(
+        '/api/classic-plans/search',
+        queryParameters: {
+          'keyword': keyword,
+          'page': page,
+          'pageSize': pageSize,
+        },
+      );
+      return PageResponse.fromJson(
+        response.data,
+        (json) => ClassicPlan.fromJson(json),
+      );
+    } catch (e) {
+      rethrow;
+    }
+  }
+
   /// 获取经典计划详情
   Future<ApiResponse<ClassicPlan>> getClassicPlanDetail(String planId) async {
     try {

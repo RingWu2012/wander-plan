@@ -16,19 +16,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestTemplate;
 
-import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 public class RouteService {
 
-    private static final String CACHE_PREFIX = "shortest_path:v3:";
+    private static final String CACHE_PREFIX = "shortest_path:v4:";
 
     private final PlaceTermFilterService placeTermFilterService;
     private final PlaceDecoderService placeDecoderService;
@@ -57,7 +56,7 @@ public class RouteService {
      * <p>流程：
      * <ol>
      *   <li>批量调用 PlaceDecoderService 解析每个地名；编解码失败（超长/DB 未命中）的地名直接跳过。</li>
-     *   <li>对解析成功的标准名排序 → 拼接 → MD5 → 生成缓存 Key，查询 Redis。</li>
+     *   <li>对解析成功的标准名排序 → 直接拼接成唯一 Key，查询整条路线缓存。</li>
      *   <li>缓存命中则直接返回；否则调用 vroom + OSRM 计算最短路径，结果写入 Redis 后返回。</li>
      * </ol>
      */
@@ -93,16 +92,15 @@ public class RouteService {
                     "At least two resolvable places are required (" + standardNames.size() + " decoded successfully)");
         }
 
-        // Step 2: 先按原始可解析地名查缓存（命中则直接返回，跳过矩阵和后续请求）
-        String preFilterKey = buildCacheKey(standardNames);
-        Object cached = redisTemplate.opsForValue().get(preFilterKey);
+        String cacheKey = buildWholeRouteCacheKey(standardNames);
+        Object cached = redisTemplate.opsForValue().get(cacheKey);
         if (cached != null) {
-            log.debug("Shortest path cache hit (pre-filter), key={}", preFilterKey);
-            redisTemplate.expire(preFilterKey, ttl);
+            log.debug("Whole-route cache hit, key={}", cacheKey);
+            redisTemplate.expire(cacheKey, ttl);
             return cached;
         }
 
-        // Step 2.5: 调用 Valhalla Matrix API 过滤不可达地点
+        // Step 2: 调用 Valhalla Matrix API 过滤不可达地点
         filterReachable(standardNames, coordinates);
         log.info("After Valhalla reachability check: {} reachable places", standardNames.size());
         if (standardNames.size() < 2) {
@@ -110,33 +108,25 @@ public class RouteService {
                     "At least two reachable places are required after connectivity check");
         }
 
-        // Step 3: 过滤后再次查缓存（兼容历史请求把不可达点过滤后的结果）
-        String finalKey = buildCacheKey(standardNames);
-        if (!finalKey.equals(preFilterKey)) {
-            Object filteredCached = redisTemplate.opsForValue().get(finalKey);
-            if (filteredCached != null) {
-                log.debug("Shortest path cache hit (post-filter), key={}", finalKey);
-                redisTemplate.expire(finalKey, ttl);
-                redisTemplate.opsForValue().set(preFilterKey, filteredCached, ttl);
-                return filteredCached;
-            }
-        }
-
-        // Step 4: 请求 vroom 优化
-        log.info("Shortest path cache miss, computing route for {} places, key={}", standardNames.size(), finalKey);
+        // Step 3: 请求 vroom 优化
+        log.info("Whole-route cache miss, computing route for {} places, key={}", standardNames.size(), cacheKey);
         Object response = planService.routePoints(standardNames, coordinates);
 
-        // Step 5: 写入 Redis（同时回写 pre-filter key，后续可直接命中）
-        redisTemplate.opsForValue().set(finalKey, response, ttl);
-        if (!finalKey.equals(preFilterKey)) {
-            redisTemplate.opsForValue().set(preFilterKey, response, ttl);
-        }
+        // Step 4: 写入 Redis 整条路线结果
+        redisTemplate.opsForValue().set(cacheKey, response, ttl);
         return response;
     }
 
-    private String buildCacheKey(List<String> standardNames) {
-        List<String> sortedNames = standardNames.stream().sorted().collect(Collectors.toList());
-        return CACHE_PREFIX + md5(String.join(";", sortedNames));
+    public String buildWholeRouteCacheKey(List<String> standardNames) {
+        List<String> sortedNames = new ArrayList<>();
+        for (String standardName : standardNames) {
+            if (!StringUtils.hasText(standardName)) {
+                continue;
+            }
+            sortedNames.add(standardName.trim());
+        }
+        sortedNames.sort(Comparator.naturalOrder());
+        return CACHE_PREFIX + String.join("|", sortedNames);
     }
 
     /**
@@ -215,20 +205,6 @@ public class RouteService {
             int idx = toRemove.get(i);
             names.remove(idx);
             coords.remove(idx);
-        }
-    }
-
-    private String md5(String input) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("MD5");
-            byte[] digest = md.digest(input.getBytes());
-            StringBuilder sb = new StringBuilder();
-            for (byte b : digest) {
-                sb.append(String.format("%02x", b));
-            }
-            return sb.toString();
-        } catch (Exception e) {
-            throw new BusinessException(500, "MD5 error: " + e.getMessage());
         }
     }
 }
