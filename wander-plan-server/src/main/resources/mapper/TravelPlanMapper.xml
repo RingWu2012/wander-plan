@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.wym.wander.plan.mapper.TravelPlanMapper">
+
+    <resultMap id="BaseResultMap" type="cn.wym.wander.plan.entity.TravelPlan">
+        <id column="id" property="id" jdbcType="BIGINT"/>
+        <result column="plan_name" property="planName" jdbcType="VARCHAR"/>
+        <result column="original_text" property="originalText" jdbcType="VARCHAR"/>
+        <result column="places_order" property="placesOrder" jdbcType="VARCHAR"/>
+        <result column="total_distance" property="totalDistance" jdbcType="DOUBLE"/>
+        <result column="total_duration" property="totalDuration" jdbcType="DOUBLE"/>
+        <result column="route_data" property="routeData" jdbcType="VARCHAR"/>
+        <result column="create_time" property="createTime" jdbcType="TIMESTAMP"/>
+        <result column="update_time" property="updateTime" jdbcType="TIMESTAMP"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, plan_name, original_text, places_order, total_distance, total_duration,
+        route_data, create_time, update_time
+    </sql>
+
+    <insert id="insert" parameterType="cn.wym.wander.plan.entity.TravelPlan" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO travel_plan (plan_name, original_text, places_order, total_distance, total_duration,
+                                 route_data, create_time, update_time)
+        VALUES (#{planName}, #{originalText}, #{placesOrder}, #{totalDistance}, #{totalDuration},
+                #{routeData}, #{createTime}, #{updateTime})
+    </insert>
+
+    <update id="update" parameterType="cn.wym.wander.plan.entity.TravelPlan">
+        UPDATE travel_plan
+        SET plan_name = #{planName},
+            original_text = #{originalText},
+            places_order = #{placesOrder},
+            total_distance = #{totalDistance},
+            total_duration = #{totalDuration},
+            route_data = #{routeData},
+            update_time = #{updateTime}
+        WHERE id = #{id}
+    </update>
+
+    <delete id="deleteById" parameterType="java.lang.Long">
+        DELETE FROM travel_plan WHERE id = #{id}
+    </delete>
+
+    <select id="selectById" parameterType="java.lang.Long" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM travel_plan
+        WHERE id = #{id}
+    </select>
+
+    <select id="selectList" resultMap="BaseResultMap">
+        SELECT <include refid="Base_Column_List"/>
+        FROM travel_plan
+        ORDER BY create_time DESC
+    </select>
+
+    <select id="count" resultType="java.lang.Integer">
+        SELECT COUNT(*) FROM travel_plan
+    </select>
+
+</mapper>

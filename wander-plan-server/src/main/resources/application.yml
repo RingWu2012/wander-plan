@@ -1,0 +1,80 @@
+server:
+  port: 8083
+
+spring:
+  application:
+    name: wander-plan-server
+  jackson:
+    time-zone: Asia/Shanghai
+    serialization:
+      write-dates-as-timestamps: false
+  datasource:
+    driver-class-name: org.postgresql.Driver
+    url: jdbc:postgresql://localhost:5432/production_db
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:}
+    hikari:
+      minimum-idle: 5
+      maximum-pool-size: 20
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+  data:
+    redis:
+      host: localhost
+      port: 6379
+      password: ${REDIS_PASSWORD:}
+      database: 0
+      timeout: 5s
+
+logging:
+  level:
+    cn.wym.wander.plan: DEBUG
+
+mybatis:
+  mapper-locations: classpath:mapper/*.xml
+  type-aliases-package: com.example.plan.entity
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.slf4j.Slf4jImpl
+
+pagehelper:
+  helper-dialect: postgresql
+  reasonable: true
+  support-methods-arguments: true
+  params: count=countSql
+
+plan:
+  vroom:
+    base-url: http://localhost:3000
+  valhalla:
+    base-url: http://localhost:8002
+    costing: auto
+  hanlp:
+    base-url: http://localhost:8000
+  photon:
+    base-url: http://localhost:2322
+  cache:
+    multi-ttl-days: 7
+    place-decoder-ttl-days: 90
+    shortest-path-ttl-days: 7
+    classic-plan-ttl-days: 1
+    ttl-seconds: 86400
+    hanlp-ttl-seconds: 86400
+    geometry-ttl-seconds: 604800
+  llm:
+    base-url: https://api.openai.com
+    api-key: ${OPENAI_API_KEY:}
+    model: gpt-4o-mini
+    max-tokens: 4096
+    timeout-seconds: 60
+  routing:
+    closed-loop: true
+    default-stay-minutes: 60
+    max-day-hours: 8
+    max-day-drive-km: 300
+  filter:
+    enabled: true
+    dictionary-path: classpath:dict/generic_regions.txt
+    allow-terms: []
+    extra-block-terms: []
