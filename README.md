@@ -6,7 +6,7 @@
 
 | 首页 · 输入目的地 | 探索 · 经典路线 | 我的 · 最近编辑 |
 | :---: | :---: | :---: |
-| <img src="doc/screenshots/home.jpg" width="240" alt="首页的旅行规划输入框和导航栏"> | <img src="doc/screenshots/explore.jpg" width="240" alt="探索页的经典路线和天数筛选"> | <img src="doc/screenshots/profile.jpg" width="240" alt="我的页面和最近编辑的示例行程"> |
+| <img src="doc/screenshots/home.jpg" width="240" alt="首页的完整地图、旅行规划输入框和导航栏"> | <img src="doc/screenshots/explore.jpg" width="240" alt="探索页的经典路线和天数筛选"> | <img src="doc/screenshots/profile.jpg" width="240" alt="我的页面和最近编辑的示例行程"> |
 
 ## 安装与运行
 
